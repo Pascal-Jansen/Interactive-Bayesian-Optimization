@@ -38,5 +38,7 @@
   "BayesianOptimization/meta_mobo_runtime.py": "f7ae75d76576b690b2ff38723c08f2abd64e6f239a524af9b44f0dd32f5bca31",
   "BayesianOptimization/meta_train.py": "df02b63ceba9f7239a19a02276a8e67e43b640e76e4a1fc4f98af184ee658870",
   "BayesianOptimization/mobo.py": "7f710aeee74fa3845389047c277aac0bb57f3605a16620406c22975e8e22fcce",
-  "Installation/requirements.txt": "0ca69d434fe14d2f1d6af02b8c5ba5a1f504f6721f561fb4003645bc4c216099"
+  "Installation/requirements.txt": "0ca69d434fe14d2f1d6af02b8c5ba5a1f504f6721f561fb4003645bc4c216099",
+  "BayesianOptimization/multifidelity_preferential.py": "8844533c2bdd24e44dbc6c5b7041b61780eb095df08b91b36fe4cd7a6a39982d",
+  "BayesianOptimization/sim_study.py": "60aa122110442ef59b1095d18330b70551c1eb03ab9bb2892881e57b6fe0b3f8"
 }
