@@ -18,10 +18,18 @@ from .client import (
     run_study,
 )
 from .server import ServerProcess, default_backend_dir, launch_server
+from .sim_runner import (
+    SimCondition,
+    aggregate_condition_scores,
+    run_multicondition_study,
+    run_sim_warmstarted_study,
+)
 
 __version__ = "2.0.1"
 
 __all__ = [
     "DEFAULT_HOST", "DEFAULT_PORT", "PROTOCOL_VERSION", "Design", "IboClient", "Objective", "Parameter",
-    "ProtocolError", "ServerProcess", "Study", "default_backend_dir", "launch_server", "run_study",
+    "ProtocolError", "ServerProcess", "SimCondition", "Study", "aggregate_condition_scores",
+    "default_backend_dir", "launch_server", "run_multicondition_study", "run_sim_warmstarted_study",
+    "run_study",
 ]
