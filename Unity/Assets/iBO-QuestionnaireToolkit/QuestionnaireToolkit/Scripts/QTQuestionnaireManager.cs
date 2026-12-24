@@ -510,7 +510,7 @@ namespace QuestionnaireToolkit.Scripts
                             writer.WriteLine(string.Join(",", headerCells.Select(EscapeCsvCell)));
                         }
                     }
-                    Debug.Log("Questionnaire: " + resultsFileName + (newFileEachStart ? "_" + UpcomingResponseId : "") + 
+                    Debug.Log("Questionnaire: " + resultsFileName + (newFileEachStart ? "_" + UpcomingResponseId : "") +
                               (runsPerUser > 1 ? " run: " + (currentRun + 1) : "") + " started!");
                     startedTimestamp = FormatUtcTimestamp(DateTime.UtcNow);
                 }
@@ -1084,7 +1084,7 @@ namespace QuestionnaireToolkit.Scripts
         private void WriteJson(string savePath)
         {
             var jsonString = "{\"questionnaire_id\":\"" + transform.GetSiblingIndex() + "\","  
-                             + "\"page_background_color\":[\"" + JsonNumber(pageBackgroundColor.r) + "\",\"" + JsonNumber(pageBackgroundColor.g) + "\",\"" + JsonNumber(pageBackgroundColor.b) + "\",\"" + JsonNumber(pageBackgroundColor.a) + "\"]," 
+                             + "\"page_background_color\":[\"" + JsonNumber(pageBackgroundColor.r) + "\",\"" + JsonNumber(pageBackgroundColor.g) + "\",\"" + JsonNumber(pageBackgroundColor.b) + "\",\"" + JsonNumber(pageBackgroundColor.a) + "\"],"
                              + "\"page_panel_color\":[\"" + JsonNumber(pageBottomColor.r) + "\",\"" + JsonNumber(pageBottomColor.g) + "\",\"" + JsonNumber(pageBottomColor.b) + "\",\"" + JsonNumber(pageBottomColor.a) + "\"],"
                              + "\"highlight_color\":[\"" + JsonNumber(highlightColor.r) + "\",\"" + JsonNumber(highlightColor.g) + "\",\"" + JsonNumber(highlightColor.b) + "\",\"" + JsonNumber(highlightColor.a) + "\"],"
                              + "\"background_transparency\":\"" + JsonNumber(sliderValue) + "\","
