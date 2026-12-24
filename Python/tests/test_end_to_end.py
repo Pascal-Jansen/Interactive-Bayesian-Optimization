@@ -17,7 +17,7 @@ _CORE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE_DIR not in sys.path:
     sys.path.insert(0, _CORE_DIR)
 
-from interactive_bo import Objective, Parameter, Study, launch_server, run_study  # noqa: E402
+from interactive_bo import IboClient, Objective, Parameter, Study, launch_server, run_study  # noqa: E402
 from interactive_bo.demo import STUDY_OBJECTIVES, STUDY_PARAMETERS, simulated_participant  # noqa: E402
 
 PYTHON = os.environ.get("IBO_TEST_PYTHON")
@@ -64,6 +64,21 @@ class EndToEndTests(unittest.TestCase):
                       config={"rawSamples": 128, "numRestarts": 4})
         _, output = self.run_and_check(study, lambda d: {"score": 10.0 - (d["x"] - 0.5) ** 2}, 4)
         self.assertIn("iBO server: running backend 'bo'.", output)
+
+    def test_stopping_early_keeps_the_last_reported_trial(self):
+        study = Study(STUDY_PARAMETERS, STUDY_OBJECTIVES, sampling_iterations=3, optimization_iterations=2,
+                      user_id="e2e", condition_id="stop")
+        evaluate = simulated_participant(random.Random(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            with launch_server(python=PYTHON, log_root=tmp, ready_timeout=300) as server:
+                with IboClient(port=server.port, timeout=600) as client:
+                    client.start(study)
+                    client.report(evaluate(client.next_design().values))
+                    client.report(evaluate(client.next_design().values))
+                    client.stop("participant left")
+            log = pathlib.Path(tmp) / "e2e" / "stop" / "run" / "ObservationsPerEvaluation.csv"
+            with open(log, newline="", encoding="utf-8") as f:
+                self.assertEqual(len(list(csv.DictReader(f, delimiter=";"))), 2, "\n".join(server.output))
 
     def test_dynamic_bo_backend(self):
         study = Study([Parameter("stiffness", 0.0, 1.0)], [Objective("effort", 0.0, 5.0, minimize=True)],

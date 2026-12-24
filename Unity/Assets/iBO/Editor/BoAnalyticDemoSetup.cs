@@ -23,6 +23,7 @@ namespace BayesianOptimization.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var study = new GameObject("Analytic Optimization", typeof(BoForUnityManager), typeof(PythonStarter),
                 typeof(SocketNetwork), typeof(Optimizer), typeof(MainThreadDispatcher), typeof(AnalyticOptimizationExample));
+            AnalyticOptimizationExample.SetDesignSpace(study.GetComponent<BoForUnityManager>());
             SceneManager.MoveGameObjectToScene(study, scene);
             var camera = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
             camera.tag = "MainCamera";

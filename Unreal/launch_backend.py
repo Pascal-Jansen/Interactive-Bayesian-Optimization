@@ -58,6 +58,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--init-root", type=Path, default=root / "InitData")
     parser.add_argument("--model-library", choices=("botorch", "botorch-rust", "botorch_rs", "auto"), default="botorch")
     args = parser.parse_args(argv)
+    # The backends print parameter keys; a Windows console or redirected output may not know all their characters.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         entrypoint = backend_entrypoint(args.backend, args.objectives)
         validate_port(args.port)

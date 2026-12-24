@@ -91,6 +91,9 @@ namespace BayesianOptimization.Tests.EditMode
             Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("a/b:c"), Is.EqualTo("a_b_c"));
             Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("P\u0080Q\u009F1"), Is.EqualTo("P_Q_1"),
                 "C1 control characters (0x7F-0x9F) are replaced like C0 ones.");
+            Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("CON"), Is.EqualTo("_CON"), "Windows device name");
+            Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("nul.1"), Is.EqualTo("_nul.1"));
+            Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("control"), Is.EqualTo("control"));
             Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("  "), Is.EqualTo("-1"));
             Assert.That(LogDataFolderUtility.NormalizeLogFolderToken(".."), Is.EqualTo("-1"));
             Assert.That(LogDataFolderUtility.NormalizeLogFolderToken("007"), Is.EqualTo("007"));

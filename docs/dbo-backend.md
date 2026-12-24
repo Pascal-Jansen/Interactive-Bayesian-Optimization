@@ -16,7 +16,7 @@ Human-in-the-Loop Optimization Problem*, IEEE RA-L 11(5), 2026
 [dbo-torch](https://github.com/M-Colley/dbo-torch) package, vendored under
 `Backend/dbo_torch/` (copied into the Unity and Unreal backends by `tools/sync_backends.py`).
 
-The vendored copy uses `botorch-rust==0.3.0` for its GP models, fitting, acquisitions
+The vendored copy uses `botorch-rust==0.4.1` for its GP models, fitting, acquisitions
 and acquisition optimization. Its temporal kernel and supplied GPyTorch kernels
 and likelihood remain actual PyTorch modules on the port's Tensor backend.
 The shared Torch Sobol draw preserves the initial designs used by the other

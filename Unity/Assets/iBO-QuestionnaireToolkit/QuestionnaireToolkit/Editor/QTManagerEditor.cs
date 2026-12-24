@@ -116,30 +116,30 @@ namespace QuestionnaireToolkit.Editor
                 EditorGUILayout.PropertyField(orientation);
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Dynamic Page Height",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                dynamicHeight.boolValue = EditorGUILayout.Toggle( dynamicHeight.boolValue);
+                QTEditorFields.Toggle(dynamicHeight);
                 GUILayout.EndHorizontal();
                 if (!dynamicHeight.boolValue)
                 {
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Page Height",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                    pageHeight.floatValue = EditorGUILayout.FloatField( pageHeight.floatValue);
+                    QTEditorFields.FloatField(pageHeight);
                     GUILayout.EndHorizontal();
                 }
                 if (manager.displayMode == QTManager.DisplayMode.VR)
                 {
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Use Custom Transform",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                    useCustomTransform.boolValue = EditorGUILayout.Toggle( useCustomTransform.boolValue);
+                    QTEditorFields.Toggle(useCustomTransform);
                     GUILayout.EndHorizontal();
                     if (!useCustomTransform.boolValue)
                     {
                         GUILayout.BeginHorizontal();
                         GUILayout.Label("Distance To Camera",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                        distanceToCamera.floatValue = EditorGUILayout.FloatField( distanceToCamera.floatValue );
+                        QTEditorFields.FloatField(distanceToCamera);
                         GUILayout.EndHorizontal();
                         GUILayout.BeginHorizontal();
                         GUILayout.Label("Page Scale Factor",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                        pageScaleFactor.floatValue = EditorGUILayout.FloatField( pageScaleFactor.floatValue );
+                        QTEditorFields.FloatField(pageScaleFactor);
                         GUILayout.EndHorizontal();
                     }
                 }
@@ -159,20 +159,20 @@ namespace QuestionnaireToolkit.Editor
                 /*
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Show Top Panel",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                showTopPanel.boolValue = EditorGUILayout.Toggle( showTopPanel.boolValue);
+                QTEditorFields.Toggle(showTopPanel);
                 GUILayout.EndHorizontal();
                 */
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Show Bottom Panel",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                showBottomPanel.boolValue = EditorGUILayout.Toggle( showBottomPanel.boolValue);
+                QTEditorFields.Toggle(showBottomPanel);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Show Page Number",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                showPageNumber.boolValue = EditorGUILayout.Toggle( showPageNumber.boolValue);
+                QTEditorFields.Toggle(showPageNumber);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Show Prev Button",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                showPrevButton.boolValue = EditorGUILayout.Toggle( showPrevButton.boolValue);
+                QTEditorFields.Toggle(showPrevButton);
                 GUILayout.EndHorizontal();
 
 

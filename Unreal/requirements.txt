@@ -4,17 +4,17 @@
 # start (installed versions are listed in output.txt) and reinstalled when they differ.
 # Linux installs add https://download.pytorch.org/whl/cpu as an extra index (CPU build of torch instead of PyPI's
 # multi-GB CUDA build). Offline labs: put the wheels into Installation/wheels; pip then uses them (--find-links).
-torch==2.15.0
-botorch==0.18.1
-botorch-rust==0.3.0
+torch==2.16.0
+botorch==0.19.0
+botorch-rust==0.4.1
 moocore==0.3.2
 scipy==1.18.1
-numpy==2.5.4
+numpy==2.5.5
 matplotlib==3.11.2
-pandas==3.1.0
+pandas==3.1.2
 gpytorch==1.15.2
-scikit-learn==1.9.1
-loguru==0.7.3
+scikit-learn==1.10.0
+loguru==0.8.0
 # Optional packages are installed manually, with the interpreter the backends run with ("python" below):
 # the Console logs it at startup ("Optimizer Python: ..."), by default
 # <persistentDataPath>/BOData/python-venv/bin/python3 (Windows: ...\python-venv\Scripts\python.exe).

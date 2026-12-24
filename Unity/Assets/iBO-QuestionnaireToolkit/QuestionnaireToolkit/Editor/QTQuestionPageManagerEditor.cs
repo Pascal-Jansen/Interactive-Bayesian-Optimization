@@ -101,20 +101,20 @@ namespace QuestionnaireToolkit.Editor
             
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Fullscreen Text",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showFullscreenText.boolValue = EditorGUILayout.Toggle( showFullscreenText.boolValue);
+            QTEditorFields.Toggle(showFullscreenText);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Fullscreen Text",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            fullscreenText.stringValue = EditorGUILayout.TextArea( fullscreenText.stringValue );
+            QTEditorFields.TextArea(fullscreenText);
             GUILayout.EndHorizontal();
             
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Instruction Panel",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showTopPanel.boolValue = EditorGUILayout.Toggle( showTopPanel.boolValue);
+            QTEditorFields.Toggle(showTopPanel);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Instruction Text",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            instructionText.stringValue = EditorGUILayout.TextArea( instructionText.stringValue );
+            QTEditorFields.TextArea(instructionText);
             GUILayout.EndHorizontal();
 
             if (!showFullscreenText.boolValue)
@@ -127,17 +127,17 @@ namespace QuestionnaireToolkit.Editor
                 
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Header Name",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                headerName.stringValue = EditorGUILayout.TextArea( headerName.stringValue );
+                QTEditorFields.TextArea(headerName);
                 GUILayout.EndHorizontal();
             
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Question",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                question.stringValue = EditorGUILayout.TextArea( question.stringValue );
+                QTEditorFields.TextArea(question);
                 GUILayout.EndHorizontal();
             
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Automatic Fill",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                automaticFill.boolValue = EditorGUILayout.Toggle( automaticFill.boolValue);
+                QTEditorFields.Toggle(automaticFill);
                 GUILayout.EndHorizontal();
 
                 if (GUILayout.Button("Create Item")) { pageManager.AddItem(); }
@@ -174,7 +174,7 @@ namespace QuestionnaireToolkit.Editor
                     GUILayout.EndHorizontal();
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Desired Page Index",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                    desiredPage.intValue = EditorGUILayout.IntField( desiredPage.intValue );
+                    QTEditorFields.IntField(desiredPage);
                     GUILayout.EndHorizontal();
                     if (GUILayout.Button("Confirm")) { pageManager.MoveItem(); }
                 }

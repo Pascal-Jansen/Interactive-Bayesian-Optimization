@@ -194,8 +194,9 @@ namespace QuestionnaireToolkit.Scripts
             {
                 headerName += " " + questionItems.Count;
             }
-            g.name = type + "_" + headerName + "_" + question;
+            g.name = QTOptionNameUtility.Compose(type.ToString(), headerName);
             g.transform.GetChild(0).gameObject.GetComponent<TextMeshProUGUI>().text = question;
+            SetHeaderAndQuestion(g, headerName, question);
 
             headerName = "Item";
             // header items list needs to be rebuild in the respective question item script
@@ -204,6 +205,19 @@ namespace QuestionnaireToolkit.Scripts
             {
                 _questionnaireManager.currentImportedItem = g;
             }
+        }
+
+        // The item scripts own both texts: they write them to the results header and to the visible question.
+        private static void SetHeaderAndQuestion(GameObject item, string header, string questionText)
+        {
+            if (item.TryGetComponent(out QTLinearScale linearScale)) { linearScale.headerName = header; linearScale.question = questionText; }
+            else if (item.TryGetComponent(out QTSlider slider)) { slider.headerName = header; slider.question = questionText; }
+            else if (item.TryGetComponent(out QTDropdown dropdown)) { dropdown.headerName = header; dropdown.question = questionText; }
+            else if (item.TryGetComponent(out QTMultipleChoice multipleChoice)) { multipleChoice.headerName = header; multipleChoice.question = questionText; }
+            else if (item.TryGetComponent(out QTMultipleChoiceGrid multipleChoiceGrid)) { multipleChoiceGrid.headerName = header; multipleChoiceGrid.question = questionText; }
+            else if (item.TryGetComponent(out QTCheckboxes checkboxes)) { checkboxes.headerName = header; checkboxes.question = questionText; }
+            else if (item.TryGetComponent(out QTCheckboxesGrid checkboxesGrid)) { checkboxesGrid.headerName = header; checkboxesGrid.question = questionText; }
+            else if (item.TryGetComponent(out QTTextInput textInput)) { textInput.headerName = header; textInput.question = questionText; }
         }
 
 #if UNITY_EDITOR

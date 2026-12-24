@@ -10,7 +10,7 @@ import math
 import random
 from typing import Dict, List, Optional
 
-from .client import Objective, Parameter, Study, run_study
+from .client import Objective, Parameter, ProtocolError, Study, run_study
 from .server import launch_server
 
 STUDY_PARAMETERS = [Parameter("size", 0.2, 2.0), Parameter("contrast", 0.0, 1.0)]
@@ -30,11 +30,17 @@ def simulated_participant(rng: random.Random):
 
 
 def run_demo(python: Optional[str] = None, log_root: Optional[str] = None, sampling_iterations: int = 4,
-             optimization_iterations: int = 4, seed: int = 3, echo: bool = False) -> List[dict]:
+             optimization_iterations: int = 4, seed: int = 3, echo: bool = False,
+             backend_dir: Optional[str] = None) -> List[dict]:
     study = Study(STUDY_PARAMETERS, STUDY_OBJECTIVES, sampling_iterations=sampling_iterations,
                   optimization_iterations=optimization_iterations, seed=seed,
                   user_id="demo", condition_id="simulated")
-    with launch_server(python=python, log_root=log_root, echo=echo) as server:
-        history = run_study(study, simulated_participant(random.Random(seed)), port=server.port)
+    with launch_server(python=python, log_root=log_root, backend_dir=backend_dir, echo=echo) as server:
+        try:
+            history = run_study(study, simulated_participant(random.Random(seed)), port=server.port)
+        except (ProtocolError, OSError) as error:  # the server ended: its last output says why
+            server.stop()
+            tail = "\n".join(list(server.output)[-15:])
+            raise ProtocolError(f"The study ended early ({error}). Last server output:\n{tail}") from error
         server.wait(timeout=60)
     return history

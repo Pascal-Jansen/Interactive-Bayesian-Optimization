@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Union
 
 READY_LINE = "Server starts, waiting for connection..."  # printed by bo_protocol before it accepts
+CONNECTED_PREFIX = "Connected by"  # ... and when a client has connected
 
 PathLike = Union[str, os.PathLike]
 
@@ -46,7 +47,11 @@ def free_port() -> int:
 
 
 class ServerProcess:
-    """A running iBO server. Use as a context manager, or call stop()."""
+    """A running iBO server. Use as a context manager, or call stop().
+
+    Leaving the ``with`` block lets a server that served a study finish by itself first: it ends once the client
+    disconnects, after it has saved the logs.
+    """
 
     def __init__(self, process: subprocess.Popen, port: int, log_root: Path, echo: bool = False):
         self.process = process
@@ -56,6 +61,7 @@ class ServerProcess:
         self.output = collections.deque(maxlen=200)  # last lines of the server's console output
         self._ready = threading.Event()
         self._seen_ready = False
+        self._seen_client = False
         self._reader = threading.Thread(target=self._read_output, daemon=True)
         self._reader.start()
 
@@ -64,10 +70,15 @@ class ServerProcess:
             line = line.rstrip("\n")
             self.output.append(line)
             if self.echo:
-                print(line, flush=True)
+                try:
+                    print(line, flush=True)
+                except (OSError, ValueError):
+                    pass  # e.g. a character the console cannot show; keep reading, or the server blocks on a full pipe
             if line.strip() == READY_LINE:
                 self._seen_ready = True
                 self._ready.set()
+            elif line.startswith(CONNECTED_PREFIX):
+                self._seen_client = True
         self.process.stdout.close()
         self._ready.set()  # the process ended: wake wait_ready()
 
@@ -93,6 +104,7 @@ class ServerProcess:
         return code
 
     def stop(self, timeout: float = 10.0) -> None:
+        """End the server at once, if it still runs."""
         if self.process.poll() is None:
             self.process.terminate()
             try:
@@ -106,6 +118,11 @@ class ServerProcess:
         return self
 
     def __exit__(self, *exc) -> None:
+        if self._seen_client:
+            try:
+                self.process.wait(timeout=10.0)
+            except subprocess.TimeoutExpired:
+                pass  # still computing, or a client is still connected
         self.stop()
 
 

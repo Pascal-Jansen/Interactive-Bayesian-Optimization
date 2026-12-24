@@ -55,7 +55,7 @@ def run(args) -> int:
 
     from .demo import run_demo  # noqa: E402 (only the demo needs it)
     history = run_demo(python=args.python, log_root=args.log_root, sampling_iterations=args.sampling,
-                       optimization_iterations=args.iterations)
+                       optimization_iterations=args.iterations, backend_dir=args.backend_dir)
     for row in history:
         params = ", ".join(f"{k}={v:.3f}" for k, v in row["parameters"].items())
         objs = ", ".join(f"{k}={v:.2f}" for k, v in row["objectives"].items())

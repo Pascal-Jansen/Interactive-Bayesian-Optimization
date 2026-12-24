@@ -605,7 +605,7 @@ namespace BayesianOptimization.Editor
             EditorGUILayout.PropertyField(warmStartProp, new GUIContent("Warm Start",
                 "Skip sampling by loading initial data. The saved sampling iteration setting is preserved."));
             EditorGUILayout.PropertyField(perfectRatingActiveProp, new GUIContent("Perfect Rating Active",
-                "Terminate early when perfect rating is reached."));
+                "Terminate early after two perfect ratings in a row."));
             if (perfectRatingActiveProp.boolValue)
             {
                 EditorGUILayout.PropertyField(perfectRatingInInitialRoundsProp, new GUIContent(

@@ -467,6 +467,19 @@ class ManifestTests(_CliMixin, unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.artifacts(), ["p_bom_main_run"])
 
+    def test_frame_keys_with_surrounding_spaces_match_the_run_columns(self):
+        frame = {kind: [dict(item, key=f" {item['key']} ") for item in FRAME[kind]] for kind in FRAME}
+        frame_path = self.tmp / "padded_frame.json"
+        frame_path.write_text(json.dumps(frame), encoding="utf-8")
+        run_dir = self.logs / "p_pad" / "main" / "run"
+        run_dir.mkdir(parents=True)
+        (run_dir / "ObservationsPerEvaluation.csv").write_text(
+            "UserID;Iteration; o0 ; o1 ; p0 ; p1 \np;1;2.0;7.0;0.1;2.5\np;2;4.0;6.0;0.5;3.0\np;3;1.0;8.0;0.9;5.5\n",
+            encoding="utf-8")
+        code, out, err = self.run_cli(run_dir, frame=frame_path)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.artifacts(), ["p_pad_main_run"])
+
     def test_constant_objective_column_exports_positive_variance_without_fitting_restarts(self):
         import types
 

@@ -415,6 +415,53 @@ class ContextualModelTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_REAL_STACK, "torch/botorch/moocore not installed")
+class FitModelTests(unittest.TestCase):
+    """botorch_common.fit_model: a failed hyperparameter fit does not end a study."""
+
+    def setUp(self):
+        restore_real_modules()
+
+    def fit(self, failures):
+        """Fits a model whose first ``failures`` fits fail; returns (calls, console text, prediction)."""
+        import torch
+        from botorch.fit import fit_gpytorch_mll
+        from botorch.models import SingleTaskGP
+        from gpytorch.mlls import ExactMarginalLogLikelihood
+        import botorch_common
+
+        x = torch.linspace(0, 1, 6, dtype=torch.double).unsqueeze(-1)
+        model = SingleTaskGP(x, torch.sin(6 * x))
+        calls = []
+
+        def flaky_fit(mll, **kwargs):
+            calls.append(kwargs)
+            if len(calls) <= failures:
+                raise RuntimeError("lengthscales must be positive")
+            return fit_gpytorch_mll(mll, **kwargs)
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            botorch_common.fit_model(flaky_fit, ExactMarginalLogLikelihood(model.likelihood, model))
+        self.assertFalse(model.training)
+        return calls, out.getvalue(), model.posterior(x).mean
+
+    def test_a_fit_that_succeeds_runs_once(self):
+        calls, text, _ = self.fit(0)
+        self.assertEqual((len(calls), text), (1, ""))
+
+    def test_a_failed_fit_is_tried_again(self):
+        calls, text, _ = self.fit(1)
+        self.assertEqual(calls, [{}, {"optimizer_kwargs": {"options": {"maxcor": 5}}}])
+        self.assertIn("trying again", text)
+
+    def test_the_study_continues_when_no_fit_succeeds(self):
+        calls, text, mean = self.fit(9)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("initial hyperparameters", text)
+        self.assertTrue(bool(mean.isfinite().all()))
+
+
+@unittest.skipUnless(HAS_REAL_STACK, "torch/botorch/moocore not installed")
 class ImageEmbeddingGlueTests(unittest.TestCase):
     """Exercises the open_clip image-embedding glue with a mocked open_clip.
 

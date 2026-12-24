@@ -49,6 +49,18 @@ class DistributionTests(unittest.TestCase):
                         self.assertEqual(os.environ.get("BO_MODEL_LIBRARY"), choice)
                         self.assertNotIn("BO_TORCH_THREADS", os.environ)
 
+    def test_console_output_is_utf8(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code = ("import sys, unittest.mock, launch_backend\n"
+                    "with unittest.mock.patch.object(launch_backend, 'runpy') as runner:\n"
+                    "    runner.run_path.side_effect = lambda *a, **k: print('Gr\\u00f6\\u00dfe \\u2192 1')\n"
+                    f"    launch_backend.main(['--log-root', {folder!r}, '--init-root', {folder!r}])\n")
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
+            env["PYTHONIOENCODING"] = "ascii"  # like a console that cannot show these characters
+            result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+            self.assertIn("Gr\u00f6\u00dfe \u2192 1", result.stdout.decode("utf-8"))
+
     def test_line_endings_are_canonical(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test.py"

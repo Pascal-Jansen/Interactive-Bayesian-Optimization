@@ -26,6 +26,8 @@ public:
     bool Start(const FString& InitJson);
     void Send(const FString& Json);
     void CloseAfterFlush();
+    // Sends everything queued, then closes; gives up after TimeoutSeconds.
+    void FlushAndClose(double TimeoutSeconds);
     bool Poll(FBoTransportEvent& Event);
 
     virtual uint32 Run() override;
@@ -39,6 +41,7 @@ private:
     ISocketSubsystem* Subsystem = nullptr;
     FSocket* Socket = nullptr;
     std::atomic<bool> bStop{false};
+    std::atomic<bool> bFinished{false};
     TQueue<FString, EQueueMode::Mpsc> Outgoing;
     TQueue<FBoTransportEvent, EQueueMode::Spsc> Incoming;
     TArray<uint8> PartialLine;

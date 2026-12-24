@@ -66,70 +66,70 @@ namespace QuestionnaireToolkit.Editor
             
             GUILayout.BeginHorizontal();
             GUILayout.Label("Answer Mandatory",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            answerRequired.boolValue = EditorGUILayout.Toggle( answerRequired.boolValue); 
+            QTEditorFields.Toggle(answerRequired);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal(); 
             GUILayout.Label("Header Name",  GUILayout.Width(EditorGUIUtility.labelWidth)); 
-            headerName.stringValue = EditorGUILayout.TextArea( headerName.stringValue ); 
+            QTEditorFields.TextArea(headerName);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Question",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            question.stringValue = EditorGUILayout.TextArea( question.stringValue );
+            QTEditorFields.TextArea(question);
             GUILayout.EndHorizontal();
         
             GUILayout.Space(5);
             GUILayout.Label("Slider Settings", EditorStyles.boldLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Min Value",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            minValue.intValue = EditorGUILayout.IntField(minValue.intValue);
+            QTEditorFields.IntField(minValue);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Max Value",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            maxValue.intValue = EditorGUILayout.IntField(maxValue.intValue);
+            QTEditorFields.IntField(maxValue);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Whole Numbers",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            wholeNumbers.boolValue = EditorGUILayout.Toggle( wholeNumbers.boolValue); 
+            QTEditorFields.Toggle(wholeNumbers);
             GUILayout.EndHorizontal();
             
             GUILayout.Space(5);
             GUILayout.Label("Slider Visuals", EditorStyles.boldLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Panels",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showPanels.boolValue = EditorGUILayout.Toggle( showPanels.boolValue); 
+            QTEditorFields.Toggle(showPanels);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Intermediate Panels", GUILayout.Width(EditorGUIUtility.labelWidth));
-            showIntermediatePanels.boolValue = EditorGUILayout.Toggle(showIntermediatePanels.boolValue);
+            QTEditorFields.Toggle(showIntermediatePanels);
             GUILayout.EndHorizontal();
 
             GUILayout.Space(5);
             GUILayout.Label("Slider Labels", EditorStyles.boldLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Automatic Label Names", GUILayout.Width(EditorGUIUtility.labelWidth));
-            automaticLabelNames.boolValue = EditorGUILayout.Toggle(automaticLabelNames.boolValue);
+            QTEditorFields.Toggle(automaticLabelNames);
             GUILayout.EndHorizontal();
             if (!automaticLabelNames.boolValue)
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Label Zero",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                labelZero.stringValue = EditorGUILayout.TextArea( labelZero.stringValue );
+                QTEditorFields.TextArea(labelZero);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Label Quarter",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                labelQuarter.stringValue = EditorGUILayout.TextArea( labelQuarter.stringValue );
+                QTEditorFields.TextArea(labelQuarter);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Label Half",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                labelHalf.stringValue = EditorGUILayout.TextArea( labelHalf.stringValue );
+                QTEditorFields.TextArea(labelHalf);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Label Three Quarters",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                labelThreeQuarters.stringValue = EditorGUILayout.TextArea( labelThreeQuarters.stringValue );
+                QTEditorFields.TextArea(labelThreeQuarters);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Label Full",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                labelFull.stringValue = EditorGUILayout.TextArea( labelFull.stringValue );
+                QTEditorFields.TextArea(labelFull);
                 GUILayout.EndHorizontal();
             }
 

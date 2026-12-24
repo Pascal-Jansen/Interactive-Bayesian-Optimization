@@ -40,8 +40,8 @@ import botorch_common
 from bo_protocol import (
     SOCKET_ACCEPT_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, StopRequested,
     accept_unity_connection, append_csv_rows, close_connection, configure_listener_socket,
-    create_csv_file, flush_pending_logs, get_cfg_int, get_unique_folder, log_exists,
-    parse_obj_init, parse_param_init, parse_user_ids, read_observation_log,
+    create_csv_file, flush_pending_logs, get_cfg_bool, get_cfg_int, get_unique_folder,
+    log_exists, parse_keys, parse_obj_init, parse_param_init, parse_user_ids, read_observation_log,
     receive_init_message, recv_objectives_blocking, send_json_line,
     validate_objective_bounds, validate_parameter_bounds, validate_raw_samples,
     write_csv_rows, write_data_to_csv, write_dataframe_csv, write_log_text,
@@ -205,41 +205,30 @@ def generate_initial_data(conn, n_samples, metric_values=None):
 
     train_obj = []
     best_so_far = -1e9
-    try:
-        for i, x in enumerate(train_x):
-            print(f"---- Initial Sample {i+1}", flush=True)
-            y = objective_function(conn, x, i + 1)  # shape [1]
-            train_obj.append(y)
+    for i, x in enumerate(train_x):
+        print(f"---- Initial Sample {i+1}", flush=True)
+        y = objective_function(conn, x, i + 1)  # shape [1]
+        train_obj.append(y)
 
-            x_np = x.cpu().numpy()
-            y_np = y.cpu().numpy()  # normalized [-1,1]
-            # denormalize objective back to original scale for logging
-            y_den = denormalize_to_original_obj(y_np[0], objectives_info[0][0], objectives_info[0][1], objectives_info[0][2])
-            x_den = [denormalize_to_original_param(x_np[j], parameters_info[j][0], parameters_info[j][1]) for j in range(PROBLEM_DIM)]
+        x_np = x.cpu().numpy()
+        y_np = y.cpu().numpy()  # normalized [-1,1]
+        # denormalize objective back to original scale for logging
+        y_den = denormalize_to_original_obj(y_np[0], objectives_info[0][0], objectives_info[0][1], objectives_info[0][2])
+        x_den = [denormalize_to_original_param(x_np[j], parameters_info[j][0], parameters_info[j][1]) for j in range(PROBLEM_DIM)]
 
-            # Provisional IsBest flag (best-so-far); finalized once sampling ends.
-            is_best = float(y_np[0]) > best_so_far + 1e-12
-            if is_best:
-                best_so_far = float(y_np[0])
+        best_so_far = max(best_so_far, float(y_np[0]))
+        row = [USER_ID, CONDITION_ID, GROUP_ID,
+               time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+               i+1, 'sampling', *observation_context_cells(),
+               'FALSE', y_den, *x_den]
+        append_csv_rows(obs_csv, [row])
+        update_sampling_flags(obs_csv, train_obj)
 
-            row = [USER_ID, CONDITION_ID, GROUP_ID,
-                   time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-                   i+1, 'sampling', *observation_context_cells(),
-                   'TRUE' if is_best else 'FALSE', y_den, *x_den]
-            append_csv_rows(obs_csv, [row])
+        if metric_values is not None:
+            metric_values.append(best_so_far)
+            save_metric_to_file(metric_values, i + 1)
 
-            if metric_values is not None:
-                metric_values.append(best_so_far)
-                save_metric_to_file(metric_values, i + 1)
-
-            send_json_line(conn, {"type": "tempCoverage", "value": float(i+1)/float(max(1,n_samples))})
-    except Exception:
-        # Stops, disconnects and evaluation errors must all leave completed rows with final flags.
-        finalize_sampling_flags(obs_csv, train_obj)
-        raise
-
-    # Sampling-only runs (N_ITERATIONS=0) end here, so the flags must be final now.
-    finalize_sampling_flags(obs_csv, train_obj)
+        send_json_line(conn, {"type": "tempCoverage", "value": float(i+1)/float(max(1,n_samples))})
 
     Y = torch.tensor(np.stack([t.numpy() for t in train_obj], axis=0), dtype=torch.double)  # shape [n,1]
     if CONTEXT_SETUP is not None:
@@ -247,10 +236,8 @@ def generate_initial_data(conn, n_samples, metric_values=None):
         train_x = context_support.append_task_column(train_x, CONTEXT_SETUP.current_index)
     return train_x, Y
 
-def finalize_sampling_flags(obs_csv, train_obj):
-    """Replace the provisional (best-so-far) IsBest flags of the sampling rows by the final ones."""
-    if not train_obj:
-        return
+def update_sampling_flags(obs_csv, train_obj):
+    """IsBest over the sampling rows so far: correct after every row, however the run ends."""
     vals_norm = [float(t.item()) for t in train_obj]
     best_norm = max(vals_norm)
     flags = ['TRUE' if abs(v - best_norm) < 1e-12 else 'FALSE' for v in vals_norm]
@@ -464,7 +451,7 @@ def bo_execute(conn, seed, iterations, initial_samples):
     for it in range(1, iterations + 1):
         OPTIMIZATION_ITERATION = it
         t0 = time.time()
-        fit_gpytorch_mll(mll)
+        botorch_common.fit_model(fit_gpytorch_mll, mll)
         new_x = optimize_candidates(model, sampler, X_baseline=acquisition_baseline(train_x))
         t_elapsed = time.time() - t0
         write_data_to_csv(exec_csv, ['Optimization', 'Execution_Time'],
@@ -518,7 +505,7 @@ def main():
         SEED           = get_cfg_int(cfg, "seed", default=SEED)
         PROBLEM_DIM    = get_cfg_int(cfg, "nParameters", required=True)
         NUM_OBJS       = get_cfg_int(cfg, "nObjectives", required=True)
-        WARM_START     = bool(cfg.get("warmStart", False))
+        WARM_START     = get_cfg_bool(cfg, "warmStart", default=False)
         CSV_PATH_PARAMETERS = str(cfg.get("initialParametersDataPath") or "")
         CSV_PATH_OBJECTIVES = str(cfg.get("initialObjectivesDataPath") or "")
         WARM_START_OBJECTIVE_FORMAT = str(
@@ -552,24 +539,9 @@ def main():
 
         USER_ID, CONDITION_ID, GROUP_ID, USER_LOG_ID, CONDITION_LOG_ID = parse_user_ids(init_msg)
 
-        parameters = init_msg.get("parameters", []) or []
-        objectives = init_msg.get("objectives", []) or []
-
-        parameter_names = [p.get("key") for p in parameters]
-        objective_names = [o.get("key") for o in objectives]
-        if len(set(parameter_names)) != len(parameter_names):
-            raise ValueError("Duplicate parameter keys in init message.")
-        if len(set(objective_names)) != len(objective_names):
-            raise ValueError("Duplicate objective keys in init message.")
-        overlap = sorted(set(parameter_names).intersection(set(objective_names)))
-        if overlap:
-            raise ValueError(f"Parameter and objective keys must be distinct. Overlap: {overlap}")
-
-        if len(parameter_names) != PROBLEM_DIM:
-            raise ValueError(f"parameter_names len {len(parameter_names)} != nParameters {PROBLEM_DIM}")
-        if len(objective_names) != NUM_OBJS:
-            raise ValueError(f"objective_names len {len(objective_names)} != nObjectives {NUM_OBJS}")
-
+        CONTEXT_SETUP = context_support.parse_context_config(init_msg)  # adds a log column
+        parameters, objectives, parameter_names, objective_names = parse_keys(
+            init_msg, PROBLEM_DIM, NUM_OBJS, fixed_observation_columns())
         parameters_info = [parse_param_init(p.get("init")) for p in parameters]
         objectives_info = [parse_obj_init(o.get("init")) for o in objectives]
         validate_parameter_bounds(parameter_names, parameters_info, "BoTorch")
@@ -578,7 +550,6 @@ def main():
         KERNEL_PRESET = bo_kernels.parse_kernel_preset(cfg)
         PARAMETER_GATES = bo_kernels.parse_parameter_gates(parameters, parameter_names)
 
-        CONTEXT_SETUP = context_support.parse_context_config(init_msg)
         if CONTEXT_SETUP is not None:
             init_root = os.environ.get("BO_INIT_ROOT") or os.path.join(os.getcwd(), "InitData")
             context_support.resolve_embeddings(CONTEXT_SETUP, init_root=init_root)
@@ -589,12 +560,6 @@ def main():
                     "kernelPreset and gatedBy apply to plain SingleTaskGP runs and are ignored.",
                     flush=True,
                 )
-
-        # Keys become CSV columns next to the fixed ones; a key such as "Phase" would
-        # duplicate a column and break the log rewrite after the sampling phase.
-        reserved = sorted(set(parameter_names + objective_names).intersection(fixed_observation_columns()))
-        if reserved:
-            raise ValueError(f"Parameter/objective keys collide with log columns: {reserved}. Rename them.")
 
         # normalized search box [0,1]^d
         problem_bounds = torch.stack(

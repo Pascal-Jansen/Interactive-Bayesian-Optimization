@@ -471,7 +471,7 @@ class MetaRuntimeProtocolTests(_RunMainMixin, unittest.TestCase):
         CSV column mismatch AFTER the sampling phase; it must be refused before any trial."""
         msg = base_init_message()
         msg["parameters"][0] = {"key": "Phase", "init": {"low": 0.0, "high": 1.0}}
-        self._assert_init_rejected(msg, "collide with the fixed columns")
+        self._assert_init_rejected(msg, "collide with log columns")
         self.assertNotIn("parameters", [m["type"] for m in sent_messages(self.last_conn)])
 
 
