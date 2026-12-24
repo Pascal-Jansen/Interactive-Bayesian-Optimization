@@ -928,7 +928,7 @@ def draw_initial_unit_samples(n_samples, d, seed):
     under the shared default seed.) n=n_samples, q=1 draws n points of the d-dimensional
     sequence; n=1, q=n_samples would draw ONE point of an (n*d)-dimensional sequence instead.
     On botorch_rs the design comes from bo_library.draw_sobol_samples, bit-identical to
-    BoTorch's (botorch_rs's own draw_sobol_samples uses another Sobol sequence).
+    BoTorch's whatever the botorch_rs version.
     """
     import torch
 

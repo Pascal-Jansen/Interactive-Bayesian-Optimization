@@ -56,7 +56,7 @@ namespace BayesianOptimization.Scripts
         private const int BundledPythonMinor = 13;
 
         // PyPI's Linux torch wheels are CUDA builds that pull several GB of nvidia-* packages; GP-sized workloads run
-        // on the CPU. With PyTorch's CPU index added, pip picks 2.15.0+cpu, which satisfies the "torch==2.15.0" pin.
+        // on the CPU. With PyTorch's CPU index added, pip picks 2.16.0+cpu, which satisfies the "torch==2.16.0" pin.
         private const string LinuxCpuTorchIndexUrl = "https://download.pytorch.org/whl/cpu";
 
         private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);

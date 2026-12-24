@@ -72,6 +72,19 @@ namespace BayesianOptimization.Tests.EditMode
         }
 
         [Test]
+        public void AnalyticDesignSpacePassesTheValidator()
+        {
+            var target = new GameObject("AnalyticDesignSpaceTest");
+            try
+            {
+                var manager = target.AddComponent<BoForUnityManager>();
+                AnalyticOptimizationExample.SetDesignSpace(manager);
+                Assert.That(BoConfigValidator.GetErrors(manager), Is.Empty);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(target); }
+        }
+
+        [Test]
         public void ValidatorRefusesEmptyAndBackendMismatchedConfigurations()
         {
             var target = new GameObject("ValidatorCompletenessTest");

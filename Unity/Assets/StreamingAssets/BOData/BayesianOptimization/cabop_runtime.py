@@ -327,8 +327,8 @@ def load_warm_start_raw():
     if not os.path.exists(y_path):
         raise FileNotFoundError(f"Warm-start objective CSV not found: {y_path}")
 
-    x_df = read_semicolon_csv(x_path)
-    y_df = read_semicolon_csv(y_path)
+    x_df = read_semicolon_csv(x_path, keys=parameter_names)
+    y_df = read_semicolon_csv(y_path, keys=objective_names)
 
     missing_param_cols = [k for k in parameter_names if k not in x_df.columns]
     missing_obj_cols = [k for k in objective_names if k not in y_df.columns]

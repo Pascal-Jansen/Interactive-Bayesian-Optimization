@@ -501,9 +501,9 @@ def _lcemgp_class():
 
     MultiTaskGP.eval() initialises the IndexKernel factors of unobserved tasks from the
     observed ones. LCEMGP has no IndexKernel -- task similarity comes from the context
-    embeddings -- so in BoTorch 0.18.1 that step raises AttributeError whenever a context
-    has no rows yet (a new participant with warm-start data from others, or several
-    contexts without warm start). Skipping it is exact for LCEMGP: posteriors are
+    embeddings -- so in BoTorch (0.18.1 and 0.19.0) that step raises AttributeError whenever
+    a context has no rows yet (a new participant with warm-start data from others, or
+    several contexts without warm start). Skipping it is exact for LCEMGP: posteriors are
     unchanged when every context is observed.
 
     What an unobserved context does need is a mean level: MultiTaskGP fits one constant mean

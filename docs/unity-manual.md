@@ -1205,7 +1205,7 @@ or `meta_train.py` outside Unity. At startup the backend prints the library it u
 * MetaTAF ([8.14](#814-meta-bo-metataf-transfer-from-prior-participants)) and `meta_train.py`,
   once botorch-rust provides what openbo's MetaTAF needs (`PosteriorMeanModel`) and the
   installed openbo supports `BO_MODEL_LIBRARY`.
-* DBO uses `botorch-rust==0.3.0` for models, fitting, acquisitions and acquisition
+* DBO uses `botorch-rust==0.4.1` for models, fitting, acquisitions and acquisition
   optimization, with its supplied GPyTorch temporal kernel on the port's Tensor
   backend. The Model Library selector does not change DBO's implementation.
 * CABOP keeps its vendored optimizer.
@@ -1217,11 +1217,11 @@ modes the installed botorch-rust or openbo does not support yet (e.g. a botorch-
 botorch-rust installed runs BoTorch without a warning.
 
 **What stays the same, what changes.** For the same Seed, the initial Sobol design is
-bit-identical to BoTorch's (botorch-rust's own Sobol sequence is not used for it), so the
-sampling phase is the same in every condition. From the first optimization iteration on,
-suggestions differ from BoTorch's: botorch-rust draws its random numbers (raw samples, Monte
-Carlo samples) from its own generators. A botorch-rust run is reproducible from the Seed (the
-acquisition optimization is seeded with Seed + iteration), but it is not the BoTorch run.
+bit-identical to BoTorch's, so the sampling phase is the same in every condition. The Monte
+Carlo samples are the same too since botorch-rust 0.4.1. From the first optimization iteration
+on, suggestions can still differ from BoTorch's: the acquisition optimization starts from other
+random points (seeded with Seed + iteration), and small differences add up over a run. A
+botorch-rust run is reproducible from the Seed, but it is not the BoTorch run.
 
 **The library is a study factor.** Never switch it within a study: participants of one
 condition must all run on the same library, like the same MC Samples. Every run records the
@@ -1239,14 +1239,14 @@ optimization), both on one thread
 logical CPUs, at most 4, so Unity keeps cores for rendering while a suggestion is computed;
 4 threads were 2.7–3.4× faster than one for `mobo.py`.
 
-**Installing botorch-rust.** The shared requirements now install `botorch-rust==0.3.0`
+**Installing botorch-rust.** The shared requirements now install `botorch-rust==0.4.1`
 automatically, alongside official BoTorch. For a manual installation, use the interpreter the backends run with (the
 Console logs it at startup as `Optimizer Python: …`, see [8.5](#85-python-settings)). PyPI
 has prebuilt wheels for Windows, macOS and Linux (Python 3.11 and later; no Rust toolchain
 needed):
 
 ```text
-"<that path>" -m pip install "botorch-rust==0.3.0"
+"<that path>" -m pip install "botorch-rust==0.4.1"
 ```
 
 Keep the version fixed within a study, like the model library itself (`RunInfo.json` records

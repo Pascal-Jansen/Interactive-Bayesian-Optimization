@@ -739,6 +739,40 @@ class BackendProtocolTests(unittest.TestCase):
             self.assertEqual(list(df.columns), ["p0", "Context"])
             self.assertEqual(list(df["Context"]), ["007"])
 
+    @staticmethod
+    def pad_keys(init):
+        """The same study with a space around every key (Unity trims keys, other clients may not)."""
+        for item in init["parameters"] + init["objectives"]:
+            item["key"] = f" {item['key']} "
+        return init
+
+    def test_keys_with_surrounding_spaces_survive_the_whole_study(self):
+        # The log is read back after sampling; trimmed column names no longer matched the keys there.
+        for name, (loader, n_obj, config, args, folder) in BACKENDS.items():
+            with self.subTest(backend=name):
+                chunks = [json_line({"type": "objectives", "values": {f" {k} ": v for k, v in values.items()}})
+                          for values in _replies(n_obj, 4)]
+                _, _, sent = self.run_main(loader(), self.pad_keys(_init(n_obj, **config)), chunks, args)
+                designs = [m for m in sent if m["type"] == "parameters"]
+                self.assertEqual([list(m["values"]) for m in designs], [[" p0 "]] * 4)
+                self.assertEqual(self.observation_iterations(folder), [1, 2, 3, 4])
+                self.assertEqual(sent[-1]["type"], "optimization_finished")
+
+    def test_warm_start_headers_match_keys_with_surrounding_spaces(self):
+        for name in ("bo", "mobo", "dbo", "cabop"):
+            loader, n_obj, config, args, folder = BACKENDS[name]
+            with self.subTest(backend=name):
+                with tempfile.TemporaryDirectory() as init_root:
+                    pd.DataFrame({"p0": [2.0, 7.0]}).to_csv(os.path.join(init_root, "x.csv"), sep=";", index=False)
+                    pd.DataFrame({f" o{j} ": [3.0, 6.0] for j in range(n_obj)}).to_csv(
+                        os.path.join(init_root, "y.csv"), sep=";", index=False)
+                    chunks = [json_line({"type": "objectives", "values": {f" {k} ": v for k, v in values.items()}})
+                              for values in _replies(n_obj, 2)]
+                    init = self.pad_keys(_init(n_obj, warmStart=True, initialParametersDataPath="x.csv",
+                                               initialObjectivesDataPath="y.csv", **config))
+                    self.run_main(loader(), init, chunks, args, env={"BO_INIT_ROOT": init_root})
+                self.assertEqual(self.observation_iterations(folder), [3, 4])
+
     def test_stop_request_ends_every_backend_cleanly(self):
         for name, (loader, n_obj, config, args, folder) in BACKENDS.items():
             with self.subTest(backend=name):

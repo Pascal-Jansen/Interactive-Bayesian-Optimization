@@ -26,15 +26,7 @@ namespace BayesianOptimization.Examples
                 return;
             }
             _manager.port = port;
-            _manager.parameters = new List<ParameterEntry>
-            {
-                new ParameterEntry("x", new ParameterArgs(0f, 1f)),
-                new ParameterEntry("y", new ParameterArgs(0f, 1f))
-            };
-            _manager.objectives = new List<ObjectiveEntry>
-            {
-                new ObjectiveEntry("cost", new ObjectiveArgs(0f, 2f, true, 1))
-            };
+            SetDesignSpace(_manager);
             _manager.optimizerBackend = BoForUnityManager.OptimizerBackend.BoTorch;
             _manager.iterationAdvanceMode = BoForUnityManager.IterationAdvanceMode.Automatic;
             _manager.reloadSceneOnIterationAdvance = false;
@@ -47,6 +39,20 @@ namespace BayesianOptimization.Examples
             _manager.mcSamples = 64;
             _manager.userId = "analytic-demo";
             _manager.conditionId = "quadratic";
+        }
+
+        /// <summary>Two parameters and one objective; also stored in the demo scene, so the Inspector shows them.</summary>
+        public static void SetDesignSpace(BoForUnityManager manager)
+        {
+            manager.parameters = new List<ParameterEntry>
+            {
+                new ParameterEntry("x", new ParameterArgs(0f, 1f)),
+                new ParameterEntry("y", new ParameterArgs(0f, 1f))
+            };
+            manager.objectives = new List<ObjectiveEntry>
+            {
+                new ObjectiveEntry("cost", new ObjectiveArgs(0f, 2f, true, 1))
+            };
         }
 
         private void Update()

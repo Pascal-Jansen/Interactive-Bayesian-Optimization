@@ -9,6 +9,19 @@ Release notes for versions before 1.5.0 are available on the [GitHub releases pa
 
 ## [Unreleased]
 
+### Changed
+- Dependencies: `botorch` 0.19.0 (was 0.18.1), `botorch-rust` 0.4.1 (was 0.3.0), `torch` 2.16.0 (was 2.15.0), `numpy` 2.5.5 (was 2.5.4), `pandas` 3.1.2 (was 3.1.0), `scikit-learn` 1.10.0 (was 1.9.1) and `loguru` 0.8.0 (was 0.7.3); every other pin is already the newest release. The first Play after updating installs them. The sampling phase stays the same for the same Seed, but later suggestions can differ from earlier versions, so finish a running study before you update.
+- Multi-objective optimization with BoTorch is faster: with three objectives, a suggestion took 0.9 s instead of 1.9 s in our test (three parameters, Apple Silicon).
+- With the same Seed, botorch-rust now uses the same Monte Carlo samples as BoTorch, so the suggestions of the two model libraries are usually closer to each other. The model library is still a study factor: do not switch it within a study.
+- Unity checks more settings before a study starts and lists the problems in the Inspector: missing parameters or objectives, no sampling iterations without warm start, warm start without file paths, and a number of objectives the chosen optimizer does not support. The Python client refuses names that differ only in case or surrounding spaces, names of fixed log columns, and parameters with equal bounds.
+- The Unreal launcher also accepts `--model-library auto`, and no longer limits multi-objective optimization with botorch-rust to one thread.
+
+### Fixed
+- Warm-start files and completed runs can be read when Excel saved them as "CSV UTF-8" or when their column names have extra spaces.
+- MetaTAF training handles objectives that have the same value in every evaluation; with longer runs this could fail.
+- The welcome panel is hidden when a study continues without reloading the scene.
+- The Python client reports the exit code when the optimizer stops during startup on Windows.
+
 ## [2.0.1] - 2026-11-03
 
 ### Changed

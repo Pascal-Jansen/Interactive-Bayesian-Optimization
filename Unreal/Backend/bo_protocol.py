@@ -814,21 +814,22 @@ def read_observation_log(path):
     text = read_log_text(path)
     if text is None:
         raise FileNotFoundError(f"Log file not found: {path}")
-    df = pd.read_csv(io.StringIO(text), delimiter=';', dtype=str, keep_default_na=False)
-    df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
-    return df
+    # Column names stay as written: the backends compare them with the study's exact keys.
+    return pd.read_csv(io.StringIO(text), delimiter=';', dtype=str, keep_default_na=False)
 
 
-def read_semicolon_csv(path, *, preserve_strings=False):
-    """Read an external ';'-separated CSV (warm-start or completed run), tolerating a UTF-8 BOM
-    (e.g. Excel 'CSV UTF-8') and surrounding whitespace on column headers."""
+def read_semicolon_csv(path, *, keys=(), preserve_strings=False):
+    """Read an external ';'-separated CSV (warm-start data or a completed run), tolerating a UTF-8
+    BOM (e.g. Excel 'CSV UTF-8') and surrounding whitespace on column headers. A header that
+    equals one of the study's ``keys`` apart from that whitespace gets the key's exact spelling."""
     import pandas as pd  # lazy: the protocol helpers need the standard library only
 
     if preserve_strings:
         df = pd.read_csv(path, delimiter=';', encoding='utf-8-sig', dtype=str, keep_default_na=False)
     else:
         df = pd.read_csv(path, delimiter=';', encoding='utf-8-sig')
-    df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
+    exact = {key.strip(): key for key in keys}
+    df.columns = [exact.get(c.strip(), c.strip()) if isinstance(c, str) else c for c in df.columns]
     return df
 
 

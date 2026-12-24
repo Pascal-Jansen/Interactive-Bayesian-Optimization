@@ -63,6 +63,7 @@ if _SCRIPT_DIR not in sys.path:
 import bo_library
 import bo_normalize
 import meta_fingerprint
+from bo_protocol import read_semicolon_csv
 
 # The model library the GPs are fitted with (_select_model_library; BoTorch by default) and its
 # record, stamped into every artifact's provenance.
@@ -400,15 +401,14 @@ def same_run_other_names(run, name, existing, out_dir=None, observations=None, s
             if not _same_file(mine, os.path.join(out_dir, "gp_states", f"{other}.json"))]
 
 
-def read_run_csv(run_path):
+def read_run_csv(run_path, keys=()):
+    """A completed run's observations; headers are matched to the frame's ``keys`` (read_semicolon_csv)."""
     csv_path = run_path
     if os.path.isdir(run_path):
         csv_path = os.path.join(run_path, "ObservationsPerEvaluation.csv")
     if not os.path.exists(csv_path):
         raise FileNotFoundError(f"No ObservationsPerEvaluation.csv under: {run_path}")
-    df = pd.read_csv(csv_path, delimiter=";", encoding="utf-8-sig")
-    df.columns = [c.strip() if isinstance(c, str) else c for c in df.columns]
-    return df
+    return read_semicolon_csv(csv_path, keys=keys)
 
 
 def normalize_param_column_strict(col, lo, hi, name):
@@ -963,7 +963,8 @@ def main(argv=None):
     for run in args.runs:
         try:
             observations[run] = extract_normalized_xy(
-                read_run_csv(run), parameter_names, parameters_info, objective_names, objectives_info
+                read_run_csv(run, parameter_names + objective_names),
+                parameter_names, parameters_info, objective_names, objectives_info
             )
         except (OSError, ValueError):
             pass  # reported as [SKIP] below
@@ -990,7 +991,7 @@ def main(argv=None):
             kept.append(name)
             continue
         try:
-            df = read_run_csv(run)
+            df = read_run_csv(run, parameter_names + objective_names)
             x_unit, y_norm = extract_normalized_xy(
                 df, parameter_names, parameters_info, objective_names, objectives_info
             )
