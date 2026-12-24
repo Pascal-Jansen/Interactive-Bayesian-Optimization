@@ -608,6 +608,8 @@ def main():
                     "kernelPreset and gatedBy apply to plain SingleTaskGP runs and are ignored.",
                     flush=True,
                 )
+                # RunInfo.json records the settings of the model that runs.
+                KERNEL_PRESET, PARAMETER_GATES = bo_kernels.DEFAULT_KERNEL_PRESET, ()
 
         ref_point = reference_point(NUM_OBJS)
         problem_bounds = torch.stack(
