@@ -8,9 +8,11 @@ import unittest
 
 import numpy as np
 
-BACKEND_DIR = Path(__file__).resolve().parents[1] / "Backend"
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+TESTS_DIR = Path(__file__).resolve().parent
+BACKEND_DIR = TESTS_DIR.parent / "Backend"
+for _dir in (BACKEND_DIR, TESTS_DIR):
+    if str(_dir) not in sys.path:
+        sys.path.insert(0, str(_dir))
 
 from multifidelity_preferential import (  # noqa: E402
     MultiFidelitySurrogateOptimizer,
@@ -19,6 +21,7 @@ from multifidelity_preferential import (  # noqa: E402
     _botorch_pairwise_available,
 )
 from sim_study import ObjectiveSpec, ParameterSpec  # noqa: E402
+from test_contextual_integration import restore_real_modules  # noqa: E402
 
 
 class MultiFidelityAndPreferentialTests(unittest.TestCase):
@@ -97,6 +100,7 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
 
     @unittest.skipUnless(_botorch_multifidelity_available(), "requires real BoTorch multifidelity")
     def test_botorch_multifidelity_gp_backend(self) -> None:
+        restore_real_modules()
         opt = MultiFidelitySurrogateOptimizer(
             self.params,
             [ObjectiveSpec("throughput", 0.0, 10.0, minimize=False)],
@@ -115,6 +119,7 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
 
     @unittest.skipUnless(_botorch_pairwise_available(), "requires real BoTorch pairwise_gp")
     def test_botorch_pairwise_gp_backend(self) -> None:
+        restore_real_modules()
         pref = PreferentialPairwiseOptimizer(self.params, seed=5, backend="botorch")
         p_good = {"gain": 0.75, "elevation": 0.10}
         p_mid = {"gain": 0.45, "elevation": -0.10}
