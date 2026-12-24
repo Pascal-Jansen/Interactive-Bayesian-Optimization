@@ -51,7 +51,8 @@ namespace QuestionnaireToolkit.Scripts
                     _questionnaireManager.BuildHeaderItems();
             
                     _questionPageManager = transform.parent.parent.parent.parent.GetComponent<QTQuestionPageManager>();
-                    if (_questionPageManager.automaticFill)
+                    // Start also runs whenever the scene is opened in the editor: only a new item without options is filled.
+                    if (_questionPageManager.automaticFill && options.Count == 0)
                     {
                         // if automatic fill is enabled in the page manager, then three options will be added by default.
                         for (var i = 0; i < 3; i++)
@@ -193,10 +194,7 @@ namespace QuestionnaireToolkit.Scripts
             if (listCount == options.Count)
             {
                 options[sel].transform.SetSiblingIndex(sel);
-                for(var i  = 0; i < options.Count; i++)
-                {
-                    options[i].name = QTOptionNameUtility.RenameValue(options[i].name, i + 1);
-                }
+                QTOptionNameUtility.RenumberAfterReorder(options);
             }
         }
 //#endif

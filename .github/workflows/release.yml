@@ -8,7 +8,7 @@
 # The workflow then:
 #   - validates the version, runs the Python test suites and checks the engine copies of Backend/,
 #   - moves the [Unreleased] changelog section under the new version heading,
-#   - bumps the version in VERSION, CITATION.cff, Python/, the Unreal plugin (and its pre-release flag) and Unity
+#   - bumps the version in VERSION, README.md, CITATION.cff, Python/, the Unreal plugin (and its pre-release flag) and Unity
 #     bundleVersion (tests/test_release_consistency.py checks that they agree),
 #   - commits ("Release vX.Y.Z") and pushes these version files to main,
 #   - builds the Unity and Unreal ZIP packages with tools/build_packages.py and creates a GitHub
@@ -138,6 +138,7 @@ jobs:
           sed -i "s/\"VersionName\": \"[^\"]*\"/\"VersionName\": \"$VERSION\"/" Unreal/Plugins/BayesianOptimization/BayesianOptimization.uplugin
           if [[ "$VERSION" == *-* ]]; then beta=true; else beta=false; fi
           sed -i "s/\"IsBetaVersion\": [a-z]*/\"IsBetaVersion\": $beta/" Unreal/Plugins/BayesianOptimization/BayesianOptimization.uplugin
+          sed -i "s/^Version [0-9][0-9A-Za-z.-]*\. There was/Version $VERSION. There was/" README.md
           if [[ -f CITATION.cff ]]; then
             sed -i "s/^version: .*/version: \"$VERSION\"/" CITATION.cff
           fi
@@ -173,7 +174,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add CHANGELOG.md VERSION CITATION.cff Python/pyproject.toml Python/interactive_bo/__init__.py Unreal/Plugins/BayesianOptimization/BayesianOptimization.uplugin Unity/ProjectSettings/ProjectSettings.asset 2>/dev/null || true
+          git add CHANGELOG.md README.md VERSION CITATION.cff Python/pyproject.toml Python/interactive_bo/__init__.py Unreal/Plugins/BayesianOptimization/BayesianOptimization.uplugin Unity/ProjectSettings/ProjectSettings.asset 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "No version file changes to commit."
           else

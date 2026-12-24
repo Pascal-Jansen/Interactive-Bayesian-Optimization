@@ -36,6 +36,13 @@ bool FBoTransport::Start(const FString& InitJson)
 void FBoTransport::Send(const FString& Json) { Outgoing.Enqueue(Json); }
 // A queue sentinel orders closure after every previously queued write.
 void FBoTransport::CloseAfterFlush() { Outgoing.Enqueue(FString()); }
+void FBoTransport::FlushAndClose(double TimeoutSeconds)
+{
+    if (!Thread) return;
+    CloseAfterFlush();
+    const double Deadline = FPlatformTime::Seconds() + TimeoutSeconds;
+    while (!bFinished.load() && FPlatformTime::Seconds() < Deadline) FPlatformProcess::SleepNoStats(0.001f);
+}
 bool FBoTransport::Poll(FBoTransportEvent& Event) { return Incoming.Dequeue(Event); }
 void FBoTransport::Stop() { bStop.store(true); }
 
@@ -91,7 +98,9 @@ bool FBoTransport::Connect()
             {
                 if (Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::FromMilliseconds(50)))
                 {
-                    if (Socket->GetConnectionState() == SCS_Connected) return true;
+                    // On macOS and Linux a refused connection is writable too: only a connected socket has a peer.
+                    const TSharedRef<FInternetAddr> Peer = Subsystem->CreateInternetAddr();
+                    if (Socket->GetConnectionState() == SCS_Connected && Socket->GetPeerAddress(*Peer)) return true;
                     break;
                 }
             }
@@ -206,5 +215,6 @@ uint32 FBoTransport::Run()
     }
     CloseSocket();
     Push(EBoTransportEvent::Closed);
+    bFinished.store(true);
     return 0;
 }

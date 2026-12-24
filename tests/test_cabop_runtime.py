@@ -231,6 +231,26 @@ class BayesOptOrderingTests(unittest.TestCase):
         self.assertGreaterEqual(float(min_x[0]), -0.1)
         self.assertAlmostEqual(float(min_x[0]), 0.3, places=9)
 
+    def test_the_cost_unit_does_not_change_the_designs(self):
+        from cabop.bayesopt import BayesOpt, BOSpace
+
+        # Costs in cents instead of euros: the same study.
+        def designs(unit):
+            costs = {"unchanged": unit, "swapped": 10 * unit, "acquired": 100 * unit}
+            space = BOSpace(parameters={
+                "groups": ["g"], "cost": {"g": dict(costs)}, "actual_cost": {"g": dict(costs)},
+                "parameters": {f"p{i}": {"bound": np.array([0.0, 1.0]), "tolerance": 0.05, "group": "g"} for i in range(2)}})
+            optimizer = BayesOpt(space, ifCost=True, random_state=3)
+            result = []
+            for _ in range(8):
+                x, _ = optimizer.ask(n_init=4)
+                _, realized = optimizer.select_sample(x)
+                optimizer.tell(realized, float(((realized - 0.4) ** 2).sum()), x)
+                result.append(realized)
+            return np.array(result)
+
+        np.testing.assert_allclose(designs(100.0), designs(1.0), atol=1e-4)
+
     def test_zero_costs_keep_acquisition_finite(self):
         from cabop.bayesopt import BayesOpt, BOSpace
 
@@ -321,6 +341,30 @@ class CabopInitTests(unittest.TestCase):
             runtime, interleaved_group_init_msg(), "run_cabop", main_args=("single",)
         )
         assert_hardened_listener(self, runtime.socket, server, listening)
+
+    def test_cost_budget_without_a_limit_is_rejected_at_init(self):
+        def parse(**config):
+            load_cabop_runtime().parse_init_and_validate(simple_init_msg(**config), forced_mode="single")
+
+        for limit in (0.0, -1.0, float("nan")):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "cabopMaxCumulativeCost above 0"):
+                parse(cabopEnableCostBudget=True, cabopMaxCumulativeCost=limit)
+        parse(cabopEnableCostBudget=True, cabopMaxCumulativeCost=5.0)
+        parse(cabopEnableCostBudget=False, cabopMaxCumulativeCost=0.0)
+
+    def test_objective_weights_must_be_positive(self):
+        def parse(mode="multi", **objective):
+            msg = simple_init_msg(mode=mode, objectives=[("o0", 0.0, 10.0, 0), ("o1", 0.0, 10.0, 0)][:2 if mode == "multi" else 1])
+            msg["objectives"][0].update(objective)
+            runtime = load_cabop_runtime()
+            runtime.parse_init_and_validate(msg, forced_mode=mode)
+            return runtime.objectives_info[0][3]
+
+        for weight in (0, -1.0, "x"):
+            with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "weight of objective 'o0' must be above 0"):
+                parse(weight=weight)
+        self.assertEqual((parse(weight=2), parse(weight=None)), (2.0, 1.0))
+        parse(mode="single", weight=0)  # not used
 
     def test_degenerate_parameter_range_is_rejected_at_init(self):
         msg = interleaved_group_init_msg()

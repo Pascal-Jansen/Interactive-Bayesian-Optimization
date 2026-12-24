@@ -73,7 +73,6 @@ namespace QuestionnaireToolkit.Scripts
             }
 
             GetReferences();
-            HidePriorRatingHint();
             if (Application.isPlaying)
             {
                 RegisterRuntimeTracking();
@@ -179,7 +178,11 @@ namespace QuestionnaireToolkit.Scripts
 
         public void ApplyPriorRatingHint(bool enabled, float priorValue, float alpha = 0.16f)
         {
-            if (!enabled || sliderScript == null || maxValue <= minValue)
+            // Items on a page that was not shown yet get their hint before Start ran.
+            if (sliderScript == null)
+                GetReferences();
+
+            if (!enabled || maxValue <= minValue)
             {
                 HidePriorRatingHint();
                 return;

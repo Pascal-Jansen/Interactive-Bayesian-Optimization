@@ -3,11 +3,48 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-How releasing works: collect notes under `## [Unreleased]` while developing. The [Release workflow](.github/workflows/release.yml) (Actions -> Release -> Run workflow) moves them under the new version heading, bumps `Unity/ProjectSettings/ProjectSettings.asset` `bundleVersion`, `VERSION` and `CITATION.cff`, commits, and creates the GitHub release using that section as release notes.
+How releasing works: collect notes under `## [Unreleased]` while developing. The [Release workflow](.github/workflows/release.yml) (Actions -> Release -> Run workflow) moves them under the new version heading, bumps `Unity/ProjectSettings/ProjectSettings.asset` `bundleVersion`, `VERSION`, `CITATION.cff` and the other version numbers, commits, and creates the GitHub release using that section as release notes.
 
 Release notes for versions before 1.5.0 are available on the [GitHub releases page](https://github.com/Pascal-Jansen/Interactive-Bayesian-Optimization/releases).
 
 ## [Unreleased]
+
+### Changed
+- Dependencies: `botorch` 0.19.0 (was 0.18.1), `botorch-rust` 0.4.1 (was 0.3.0), `torch` 2.16.0 (was 2.15.0), `numpy` 2.5.5 (was 2.5.4), `pandas` 3.1.2 (was 3.1.0), `scikit-learn` 1.10.0 (was 1.9.1) and `loguru` 0.8.0 (was 0.7.3); every other pin is already the newest release. The first Play after updating installs them. The sampling phase stays the same for the same Seed, but later suggestions can differ from earlier versions, so finish a running study before you update.
+- Multi-objective optimization with BoTorch is faster: with three objectives, a suggestion took 0.9 s instead of 1.9 s in our test (three parameters, Apple Silicon).
+- With the same Seed, botorch-rust now uses the same Monte Carlo samples as BoTorch, so the suggestions of the two model libraries are usually closer to each other. The model library is still a study factor: do not switch it within a study.
+- Unity checks more settings before a study starts and lists the problems in the Inspector: missing parameters or objectives, no sampling iterations without warm start, warm start without file paths, and a number of objectives the chosen optimizer does not support. The Python client refuses names that differ only in case or surrounding spaces, names of fixed log columns, and parameters with equal bounds.
+- The Unreal launcher also accepts `--model-library auto`, and no longer limits multi-objective optimization with botorch-rust to one thread.
+
+### Fixed
+- Warm-start files and completed runs can be read when Excel saved them as "CSV UTF-8" or when their column names have extra spaces.
+- MetaTAF training handles objectives that have the same value in every evaluation; with longer runs this could fail.
+- The welcome panel is hidden when a study continues without reloading the scene.
+- The Python client reports the exit code when the optimizer stops during startup on Windows.
+- Python client: leaving the `with launch_server(...)` block no longer stops the server before it has saved the last trial. `report()` refuses missing or misspelt objectives and values outside their range before sending them, so that you can correct them; before, such a value ended the study. `ibo demo` uses `--backend-dir` and shows the server's output when it fails.
+- Unreal: objectives submitted right before the level or the game ends are still sent. Before, the last trial could be lost.
+- The Unreal launcher and the Python client no longer stop or hang when the console cannot show a character of a parameter name.
+- DBO no longer ends the study when the best design sits on the edge of a parameter's range and is proposed again and again. In our simulation with such a rating, 8 of 15 sessions stopped after 15 to 23 of 26 evaluations.
+- Contextual optimization with botorch-rust continues when fitting the model fails, which happened in about 1 of 100 simulated studies.
+- CABOP finds better designs, and the unit of the costs (for example euros or cents) no longer changes them. Its search often stopped too early. Suggestions for the same Seed differ from earlier versions.
+- CABOP refuses a cost budget without a limit above 0 and an objective weight of 0. Before, it ignored the budget and counted the weight as 1.
+- `IsPareto` and `IsBest` are correct after every evaluation of the sampling phase, also when the optimizer is ended from outside.
+- User and condition IDs that Windows does not allow as folder names, such as `CON`, get a log folder with a leading underscore (`_CON`).
+- Context images: an empty cache file or a read-only installation folder no longer stops the study at the start.
+- Own clients: the optimizer refuses a second answer to the same design (it shifted all later rows), empty parameter names and `true`/`false` as objective values.
+- Unity: when the optimizer stops with an error, the screen shows the reason instead of a general connection message.
+- Unity: a budget that a script changes after the scene has started is counted correctly, and the final design is read from and logged to the current session when a script sets the user ID again.
+- Unity: a slow first start of Python no longer makes Unity install all packages again.
+- Fitts's law example: only the left mouse button counts as a click.
+- QuestionnaireToolkit add-on:
+  - Opening a scene in the editor no longer adds answer options to existing questions. In `BO-example-scene`, five-point scales became ten-point scales. Check the scales of your own scenes if you saved them with an earlier version.
+  - New and imported questions keep their header name and question text, and changing one setting for several selected questions no longer copies the text of the first one to all of them.
+  - Reordering options keeps custom values such as 0 to 6.
+  - An unanswered optional dropdown is logged as `NULL` instead of its first option.
+  - The hint that shows the previous rating also appears on later pages.
+  - With several runs per participant, all runs are written to the same results file, and the numbering continues after the editor was closed.
+  - Exported questionnaires can be read on computers that write decimal numbers with a comma.
+  - Questions that were deleted from a page no longer cause errors.
 
 ## [2.0.1] - 2026-11-03
 

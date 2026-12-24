@@ -72,6 +72,19 @@ namespace BayesianOptimization.Tests.EditMode
         }
 
         [Test]
+        public void AnalyticDesignSpacePassesTheValidator()
+        {
+            var target = new GameObject("AnalyticDesignSpaceTest");
+            try
+            {
+                var manager = target.AddComponent<BoForUnityManager>();
+                AnalyticOptimizationExample.SetDesignSpace(manager);
+                Assert.That(BoConfigValidator.GetErrors(manager), Is.Empty);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(target); }
+        }
+
+        [Test]
         public void ValidatorRefusesEmptyAndBackendMismatchedConfigurations()
         {
             var target = new GameObject("ValidatorCompletenessTest");
@@ -115,6 +128,16 @@ namespace BayesianOptimization.Tests.EditMode
                 manager.cabopObjectiveMode = BoForUnityManager.CabopObjectiveMode.SingleObjective;
                 Assert.That(string.Join(" | ", BoConfigValidator.GetErrors(manager)), Does.Contain("CABOP SingleObjective"));
 
+                manager.cabopObjectiveMode = BoForUnityManager.CabopObjectiveMode.MultiObjectiveScalarized;
+                manager.cabopEnableCostBudget = true;
+                manager.cabopMaxCumulativeCost = 0f;
+                Assert.That(string.Join(" | ", BoConfigValidator.GetErrors(manager)), Does.Contain("Max Cumulative Cost above 0"));
+                manager.cabopMaxCumulativeCost = 100f;
+                manager.objectives[1].value.cabopWeight = 0f;
+                Assert.That(string.Join(" | ", BoConfigValidator.GetErrors(manager)), Does.Contain("CABOP Weight of objective 'o1'"));
+                manager.objectives[1].value.cabopWeight = 1f;
+                Assert.That(BoConfigValidator.GetErrors(manager), Is.Empty);
+
                 manager.contextualOptimization = true;
                 Assert.That(string.Join(" | ", BoConfigValidator.GetErrors(manager)), Does.Contain("Contextual optimization"));
                 manager.contextualOptimization = false;
@@ -122,6 +145,34 @@ namespace BayesianOptimization.Tests.EditMode
                 manager.optimizerBackend = BoForUnityManager.OptimizerBackend.BoTorch;
                 manager.mcSamples = 0;
                 Assert.That(string.Join(" | ", BoConfigValidator.GetErrors(manager)), Does.Contain("MC Samples"));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(target); }
+        }
+
+        [Test]
+        public void ErrorReasonIsTheExceptionHeadline()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var target = new GameObject("ErrorReasonTest");
+            try
+            {
+                var starter = target.AddComponent<PythonStarter>();
+                foreach (string line in new[]
+                {
+                    "UserWarning: something harmless",
+                    "Traceback (most recent call last):",
+                    "  File \"mobo.py\", line 1, in <module>",
+                    "ValueError: Objective 'speed' value 12 is out of bounds [0, 10]",
+                    "Report a value inside the range.",
+                    "",
+                    "    or widen the range"
+                })
+                {
+                    typeof(PythonStarter).GetMethod("RememberErrorLine", flags).Invoke(starter, new object[] { line });
+                }
+
+                Assert.That(typeof(PythonStarter).GetField("_lastStderrLine", flags).GetValue(starter),
+                    Is.EqualTo("ValueError: Objective 'speed' value 12 is out of bounds [0, 10]"));
             }
             finally { UnityEngine.Object.DestroyImmediate(target); }
         }

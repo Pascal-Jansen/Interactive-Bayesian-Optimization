@@ -125,7 +125,9 @@ bool BoProtocol::BuildInit(const FBoStudySettings& Settings, FString& Json, FStr
     for (const auto& Field : Advanced->Values)
     {
         const FString FieldKey(*Field.Key);
-        if (!AllowedRoot.Contains(FieldKey))
+        // FString sets ignore case, the backend does not: it would silently skip a field named "Context".
+        const FString* Allowed = AllowedRoot.Find(FieldKey);
+        if (!Allowed || !Allowed->Equals(FieldKey, ESearchCase::CaseSensitive))
         {
             Error = FString::Printf(TEXT("Unsupported AdvancedInitJson root field: %s"), *FieldKey);
             return false;

@@ -19,7 +19,7 @@ import math
 import socket
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 PROTOCOL_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
@@ -191,6 +191,7 @@ class IboClient:
         self._sock: Optional[socket.socket] = None
         self._buffer = b""
         self._awaiting_report = False
+        self._objective_ranges: Dict[str, Tuple[float, float]] = {}  # of the started study
 
     # -- connection --------------------------------------------------------------------------
     def connect(self, connect_timeout: float = 30.0) -> "IboClient":
@@ -229,6 +230,8 @@ class IboClient:
         if message.get("type") != "init":
             raise ValueError("The init message needs \"type\": \"init\".")
         self._send(message)
+        self._objective_ranges = {o["key"]: (float(o["init"]["low"]), float(o["init"]["high"]))
+                                  for o in message.get("objectives") or [] if isinstance(o.get("init"), dict)}
 
     def next_design(self) -> Optional[Design]:
         """Block for the next design; None once the server reports that the study is finished."""
@@ -259,7 +262,11 @@ class IboClient:
                 self.sampling_progress = float(message.get("value"))
 
     def report(self, values: Mapping[str, float]) -> None:
-        """Send the objective values (in their own units) measured for the current design."""
+        """Send the objective values (in their own units) measured for the current design.
+
+        Values the server would refuse (it ends the study then) raise a ValueError and are not sent: a missing or
+        misspelt objective, or a value outside its range. Correct the values and report again.
+        """
         if not self._awaiting_report:
             raise RuntimeError("There is no design to report on: call next_design() first.")
         cleaned = {}
@@ -268,6 +275,17 @@ class IboClient:
             if not math.isfinite(number):
                 raise ValueError(f"Objective '{key}' is not a finite number: {value!r}")
             cleaned[str(key)] = number
+        if self._objective_ranges:
+            missing = [key for key in self._objective_ranges if key not in cleaned]
+            unknown = [key for key in cleaned if key not in self._objective_ranges]
+            if missing or unknown:
+                raise ValueError(f"The values must name the study's objectives {list(self._objective_ranges)}: "
+                                 f"missing {missing}, unknown {unknown}.")
+            for key, number in cleaned.items():
+                low, high = self._objective_ranges[key]
+                if not low - 1e-9 <= number <= high + 1e-9:  # the server's tolerance
+                    raise ValueError(f"Objective '{key}' is {number:g}, outside its range [{low:g}, {high:g}]. Widen the "
+                                     "range in the study, or limit the value if that is how you want to count it.")
         self._send({"type": "objectives", "values": cleaned})
         self._awaiting_report = False
 

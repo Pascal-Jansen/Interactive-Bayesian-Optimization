@@ -21,6 +21,27 @@ import context_support
 from bo_protocol import log_exists, read_observation_log, read_semicolon_csv, write_dataframe_csv
 
 
+# -------------------- model fit --------------------
+def fit_model(fit, mll):
+    """Fit the model with ``fit`` (fit_gpytorch_mll). A failed fit does not end a running study.
+
+    botorch-rust can step onto a context lengthscale of 0 and refuse it; with a shorter L-BFGS
+    memory the search takes another path. The last resort is the model with its initial
+    hyperparameters, conditioned on all observations, for this one suggestion.
+    """
+    try:
+        fit(mll)
+        return
+    except Exception as e:
+        print(f"Warning: fitting the model failed ({type(e).__name__}: {e}); trying again.", flush=True)
+    try:
+        fit(mll, optimizer_kwargs={"options": {"maxcor": 5}})
+    except Exception as e:
+        print(f"Warning: fitting the model failed again ({type(e).__name__}: {e}); this suggestion uses "
+              "the initial hyperparameters.", flush=True)
+        mll.eval()
+
+
 # -------------------- context bookkeeping --------------------
 def fixed_observation_columns(context_setup, flag_column):
     """Fixed leading columns of ObservationsPerEvaluation.csv (objectives and parameters follow)."""
@@ -100,8 +121,8 @@ def load_warm_start_data(parameters_csv, objectives_csv, parameter_names, parame
     if not os.path.exists(y_path):
         raise FileNotFoundError(f"Warm-start objective CSV not found: {y_path}")
 
-    x_df = read_semicolon_csv(x_path, preserve_strings=True)
-    y_df = read_semicolon_csv(y_path)
+    x_df = read_semicolon_csv(x_path, keys=parameter_names, preserve_strings=True)
+    y_df = read_semicolon_csv(y_path, keys=objective_names)
 
     missing_param_cols = [k for k in parameter_names if k not in x_df.columns]
     missing_obj_cols = [k for k in objective_names if k not in y_df.columns]

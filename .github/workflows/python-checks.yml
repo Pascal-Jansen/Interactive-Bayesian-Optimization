@@ -166,7 +166,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # Take the torch pin from requirements.txt, so a pin bump can never fall back to PyPI's
-          # multi-GB CUDA build. The CPU index serves e.g. 2.15.0+cpu, which satisfies ==2.15.0.
+          # multi-GB CUDA build. The CPU index serves e.g. 2.16.0+cpu, which satisfies ==2.16.0.
           # (Inline comments stripped; "|| true" so a missing pin reaches the error below under bash -e -o pipefail.)
           torch_pin="$(sed -E 's/#.*$//' "$REQUIREMENTS" | grep -E '^[[:space:]]*torch[[:space:]]*==' | head -n 1 | tr -d '[:space:]' || true)"
           if [[ -z "$torch_pin" ]]; then

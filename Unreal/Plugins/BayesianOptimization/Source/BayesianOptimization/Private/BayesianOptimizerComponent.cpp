@@ -119,6 +119,10 @@ void UBayesianOptimizerComponent::Disconnect()
 {
     check(IsInGameThread());
     ++SessionGeneration;
+    // Objectives or a stop message submitted just before (e.g. Submit Objectives, then Quit Game) may still be
+    // queued: the worker sends them within 50 ms.
+    if (Transport && (State == EBoSessionState::WaitingForDesign || State == EBoSessionState::Stopping))
+        Transport->FlushAndClose(0.5);
     Transport.Reset();
     SetState(EBoSessionState::Disconnected);
 }

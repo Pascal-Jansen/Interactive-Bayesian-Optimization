@@ -322,8 +322,35 @@ MonoBehaviour:
   mainThreadDispatcher: {fileID: 0}
   socketNetwork: {fileID: 0}
   port: 56001
-  parameters: []
-  objectives: []
+  parameters:
+  - key: x
+    value:
+      optSeqOrder: 0
+      lowerBound: 0
+      upperBound: 1
+      Value: 0
+      cabopGroup: default
+      cabopTolerance: 0.05
+      cabopPrefabricatedValues: []
+  - key: 'y'
+    value:
+      optSeqOrder: 0
+      lowerBound: 0
+      upperBound: 1
+      Value: 0
+      cabopGroup: default
+      cabopTolerance: 0.05
+      cabopPrefabricatedValues: []
+  objectives:
+  - key: cost
+    value:
+      optSeqOrder: 0
+      numberOfSubMeasures: 1
+      values: []
+      lowerBound: 0
+      upperBound: 2
+      smallerIsBetter: 1
+      cabopWeight: 1
   currentIteration: 0
   totalIterations: 12
   perfectRating: 0

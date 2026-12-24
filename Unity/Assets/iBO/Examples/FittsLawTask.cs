@@ -1357,9 +1357,15 @@ namespace BayesianOptimization.Examples
             UpdateStatusText();
         }
 
+        // As for Unity's own buttons, only the primary button selects; touch and XR pointers report it too.
+        private static bool IsSelectionButton(PointerEventData eventData)
+        {
+            return eventData == null || eventData.button == PointerEventData.InputButton.Left;
+        }
+
         private void HandleTargetPointerEvent(int clickedTargetIndex, PointerEventData eventData, SelectionEvent eventType)
         {
-            if (eventType != selectionEvent || !_taskRunning || _taskComplete)
+            if (eventType != selectionEvent || !_taskRunning || _taskComplete || !IsSelectionButton(eventData))
                 return;
 
             if (clickedTargetIndex != _currentTargetIndex)
@@ -1387,7 +1393,8 @@ namespace BayesianOptimization.Examples
 
         private void HandlePlayAreaPointerEvent(PointerEventData eventData, SelectionEvent eventType)
         {
-            if (eventType != selectionEvent || !_taskRunning || _taskComplete || !countPlayAreaMissClicks)
+            if (eventType != selectionEvent || !_taskRunning || _taskComplete || !countPlayAreaMissClicks ||
+                !IsSelectionButton(eventData))
                 return;
 
             RecordCenterDistanceFromPointer(eventData);

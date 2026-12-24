@@ -634,6 +634,14 @@ class BoTests(unittest.TestCase):
             with self.subTest(final_chunk=final_chunk):
                 self._assert_interrupted_sampling_flags(load_bo_module(), final_chunk, RuntimeError)
 
+    def test_sampling_flags_are_correct_when_the_process_is_ended(self):
+        # Ctrl+C, or a client that ends the process, skips the error handling.
+        class Interrupt:
+            def __len__(self):
+                raise KeyboardInterrupt
+
+        self._assert_interrupted_sampling_flags(load_bo_module(), Interrupt(), KeyboardInterrupt)
+
     def _assert_interrupted_sampling_flags(self, bo, final_chunk, exception):
         # A perfect-rating stop in the sampling phase used to leave the provisional best-so-far
         # flags (2, 5, 8 -> TRUE, TRUE, TRUE) in the log, which FinalDesignSelector reads.

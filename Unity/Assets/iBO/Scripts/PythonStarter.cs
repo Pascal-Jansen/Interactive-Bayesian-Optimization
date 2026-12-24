@@ -56,7 +56,7 @@ namespace BayesianOptimization.Scripts
         private const int BundledPythonMinor = 13;
 
         // PyPI's Linux torch wheels are CUDA builds that pull several GB of nvidia-* packages; GP-sized workloads run
-        // on the CPU. With PyTorch's CPU index added, pip picks 2.15.0+cpu, which satisfies the "torch==2.15.0" pin.
+        // on the CPU. With PyTorch's CPU index added, pip picks 2.16.0+cpu, which satisfies the "torch==2.16.0" pin.
         private const string LinuxCpuTorchIndexUrl = "https://download.pytorch.org/whl/cpu";
 
         private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
@@ -113,6 +113,7 @@ namespace BayesianOptimization.Scripts
         private volatile bool _deliberateStop;
         private volatile bool _backendEverStarted;
         private volatile string _lastStderrLine;
+        private volatile StderrState _stderrState;
         private int _backendExitCode = int.MinValue;
 
         // ── Setup coordination (static: one dependency install at a time per Unity process) ──────
@@ -126,6 +127,8 @@ namespace BayesianOptimization.Scripts
         private static HostOs s_hostOs = HostOs.Unknown;
 
         private enum HostOs { Unknown, Windows, MacOS, Linux }
+
+        private enum StderrState { Text, Traceback, Exception }
 
         private sealed class Requirement
         {
@@ -574,6 +577,7 @@ namespace BayesianOptimization.Scripts
                 _backendExitObserved = false;
                 _exitMessageShown = false;
                 _lastStderrLine = null;
+                _stderrState = StderrState.Text;
                 _launchTimeUtc = DateTime.UtcNow;
 
                 process.Start();
@@ -622,14 +626,24 @@ namespace BayesianOptimization.Scripts
             AppendToOutputFile("[stderr] " + e.Data);
             Debug.LogError("Python Error: " + e.Data);
 
-            // The last unindented line of a traceback is the exception and its message
-            // (e.g. "OSError: Port 56001 is already in use, ...").
-            string line = e.Data;
-            if (line.Trim().Length > 0 && !char.IsWhiteSpace(line[0]) &&
-                !line.StartsWith("Traceback (most recent call last)", StringComparison.Ordinal))
+            RememberErrorLine(e.Data);
+        }
+
+        // The first unindented line after a traceback is the exception and its message
+        // (e.g. "OSError: Port 56001 is already in use, ..."); the message may continue on further lines.
+        private void RememberErrorLine(string line)
+        {
+            if (line.StartsWith("Traceback (most recent call last)", StringComparison.Ordinal))
             {
-                _lastStderrLine = line.Trim();
+                _stderrState = StderrState.Traceback;
+                return;
             }
+            if (line.Trim().Length == 0 || char.IsWhiteSpace(line[0]) || _stderrState == StderrState.Exception)
+                return;
+
+            _lastStderrLine = line.Trim();
+            if (_stderrState == StderrState.Traceback)
+                _stderrState = StderrState.Exception;
         }
 
         private void OnBackendExited(object sender, EventArgs args)
@@ -1343,6 +1357,9 @@ namespace BayesianOptimization.Scripts
             if (File.Exists(venvPython) && string.Equals(ReadTextOrNull(markerPath), marker, StringComparison.Ordinal))
             {
                 PythonCandidate existing = ProbeInterpreter(ctx, venvPython, "private environment");
+                // A first start can time out on a busy computer (virus scanner); do not wipe a working environment.
+                if (existing == null && !ctx.Token.IsCancellationRequested)
+                    existing = ProbeInterpreter(ctx, venvPython, "private environment");
                 if (existing != null && existing.Version.Major == baseCandidate.Version.Major &&
                     existing.Version.Minor == baseCandidate.Version.Minor)
                     return venvPython;

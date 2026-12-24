@@ -12,8 +12,8 @@ import bo_normalize
 from bo_protocol import (
     SOCKET_ACCEPT_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, StopRequested,
     accept_unity_connection, append_csv_rows, close_connection, configure_listener_socket,
-    flush_pending_logs, get_cfg_bool, get_cfg_int, get_unique_folder, log_exists, parse_obj_init,
-    parse_param_init, parse_user_ids, read_observation_log, read_semicolon_csv,
+    flush_pending_logs, get_cfg_bool, get_cfg_int, get_unique_folder, log_exists,
+    parse_keys, parse_obj_init, parse_param_init, parse_user_ids, read_observation_log, read_semicolon_csv,
     receive_init_message, recv_objectives_blocking, send_json_line, validate_objective_bounds,
     validate_parameter_bounds, write_csv_rows, write_dataframe_csv,
 )
@@ -143,35 +143,9 @@ def normalize_cost_triplet(raw_triplet):
 def init_parameter_and_objective_metadata(init_msg):
     global parameter_names, objective_names, parameters_info, objectives_info
 
-    parameters = init_msg.get("parameters", []) or []
-    objectives = init_msg.get("objectives", []) or []
-
-    parameter_names = [p.get("key") for p in parameters]
-    objective_names = [o.get("key") for o in objectives]
-
-    if len(set(parameter_names)) != len(parameter_names):
-        raise ValueError("Duplicate parameter keys in init message.")
-    if len(set(objective_names)) != len(objective_names):
-        raise ValueError("Duplicate objective keys in init message.")
-
-    overlap = sorted(set(parameter_names).intersection(set(objective_names)))
-    if overlap:
-        raise ValueError(f"Parameter and objective keys must be distinct. Overlap: {overlap}")
-
-    # Keys become CSV columns next to the fixed ones; a key such as "Phase" would duplicate
-    # a column and break the log rewrite after the first evaluation.
-    reserved = sorted(
-        set(parameter_names + objective_names).intersection(
-            {"UserID", "ConditionID", "GroupID", "Timestamp", "Iteration", "Phase", "IsBest", "IsPareto"}
-        )
-    )
-    if reserved:
-        raise ValueError(f"Parameter/objective keys collide with log columns: {reserved}. Rename them.")
-
-    if len(parameter_names) != PROBLEM_DIM:
-        raise ValueError(f"parameter_names len {len(parameter_names)} != nParameters {PROBLEM_DIM}")
-    if len(objective_names) != NUM_OBJS:
-        raise ValueError(f"objective_names len {len(objective_names)} != nObjectives {NUM_OBJS}")
+    parameters, objectives, parameter_names, objective_names = parse_keys(
+        init_msg, PROBLEM_DIM, NUM_OBJS,
+        ("UserID", "ConditionID", "GroupID", "Timestamp", "Iteration", "Phase", "IsBest", "IsPareto"))
 
     bounds = [parse_param_init(p.get("init")) for p in parameters]
     # CABOP maps parameters to [0,1] by (x - lo) / (hi - lo); a frozen parameter would turn
@@ -213,9 +187,9 @@ def init_parameter_and_objective_metadata(init_msg):
 
     objectives_info = []
     for o, (lo, hi, minflag) in zip(objectives, objective_inits):
-        weight = safe_float(o.get("weight"), 1.0)
-        if weight <= 0:
-            weight = 1.0
+        weight = 1.0 if o.get("weight") is None else safe_float(o["weight"], 0.0)
+        if weight <= 0 and CABOP_MODE == "multi":
+            raise ValueError(f"The CABOP weight of objective '{o.get('key')}' must be above 0, got {o['weight']!r}.")
         objectives_info.append((float(lo), float(hi), int(minflag), float(weight)))
 
 
@@ -327,8 +301,8 @@ def load_warm_start_raw():
     if not os.path.exists(y_path):
         raise FileNotFoundError(f"Warm-start objective CSV not found: {y_path}")
 
-    x_df = read_semicolon_csv(x_path)
-    y_df = read_semicolon_csv(y_path)
+    x_df = read_semicolon_csv(x_path, keys=parameter_names)
+    y_df = read_semicolon_csv(y_path, keys=objective_names)
 
     missing_param_cols = [k for k in parameter_names if k not in x_df.columns]
     missing_obj_cols = [k for k in objective_names if k not in y_df.columns]
@@ -746,20 +720,25 @@ def parse_init_and_validate(init_msg, forced_mode):
     PROBLEM_DIM = get_cfg_int(cfg, "nParameters", required=True)
     NUM_OBJS = get_cfg_int(cfg, "nObjectives", required=True)
 
-    WARM_START = bool(cfg.get("warmStart", False))
+    WARM_START = get_cfg_bool(cfg, "warmStart", default=False)
     CSV_PATH_PARAMETERS = str(cfg.get("initialParametersDataPath") or "")
     CSV_PATH_OBJECTIVES = str(cfg.get("initialObjectivesDataPath") or "")
     WARM_START_OBJECTIVE_FORMAT = str(cfg.get("warmStartObjectiveFormat", "auto") or "auto").strip().lower()
 
     OPTIMIZER_BACKEND = str(cfg.get("optimizerBackend") or "cabop").strip().lower()
     CABOP_MODE = normalize_mode(forced_mode if forced_mode else cfg.get("cabopObjectiveMode", "single"))
-    CABOP_USE_COST_AWARE = bool(cfg.get("cabopUseCostAwareAcquisition", True))
+    CABOP_USE_COST_AWARE = get_cfg_bool(cfg, "cabopUseCostAwareAcquisition", default=True)
     CABOP_UPDATE_RULE = normalize_update_rule(cfg.get("cabopUpdateRule", "actual"))
-    CABOP_ENABLE_COST_BUDGET = bool(cfg.get("cabopEnableCostBudget", False))
+    CABOP_ENABLE_COST_BUDGET = get_cfg_bool(cfg, "cabopEnableCostBudget", default=False)
     CABOP_MAX_CUMULATIVE_COST = safe_float(cfg.get("cabopMaxCumulativeCost"), -1.0)
 
     if OPTIMIZER_BACKEND not in ("cabop", "botorch"):
         raise ValueError(f"optimizerBackend must be 'cabop' or 'botorch', got '{OPTIMIZER_BACKEND}'")
+
+    if CABOP_ENABLE_COST_BUDGET and not CABOP_MAX_CUMULATIVE_COST > 0:
+        raise ValueError(
+            f"cabopEnableCostBudget needs cabopMaxCumulativeCost above 0, got {CABOP_MAX_CUMULATIVE_COST:g}"
+        )
 
     if PROBLEM_DIM < 1:
         raise ValueError(f"nParameters must be >= 1, got {PROBLEM_DIM}")

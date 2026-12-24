@@ -13,7 +13,7 @@
   <a href="Unreal/README.md"><img alt="Unreal Engine 5.8" src="https://img.shields.io/badge/Unreal%20Engine-5.8-0E1128?logo=unrealengine&amp;logoColor=white"></a>
   <a href="Python/README.md"><img alt="Python 3.13" src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&amp;logoColor=white"></a>
   <a href="protocol/README.md"><img alt="iBO protocol: JSON over TCP" src="https://img.shields.io/badge/iBO%20protocol-JSON%20over%20TCP-6E7781"></a>
-  <a href="https://botorch.org"><img alt="BoTorch 0.18" src="https://img.shields.io/badge/BoTorch-0.18-EE4C2C?logo=pytorch&amp;logoColor=white"></a>
+  <a href="https://botorch.org"><img alt="BoTorch 0.19" src="https://img.shields.io/badge/BoTorch-0.19-EE4C2C?logo=pytorch&amp;logoColor=white"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue"></a>
   <a href="https://doi.org/10.5281/zenodo.16849778"><img alt="DOI 10.5281/zenodo.16849778" src="https://zenodo.org/badge/DOI/10.5281/zenodo.16849778.svg"></a>
   <a href="https://github.com/Pascal-Jansen/Interactive-Bayesian-Optimization/actions/workflows/python-checks.yml"><img alt="Python checks" src="https://github.com/Pascal-Jansen/Interactive-Bayesian-Optimization/actions/workflows/python-checks.yml/badge.svg"></a>
@@ -186,7 +186,7 @@ shows which one fits your study.
 - **Warm start:** continue from earlier data, such as a pilot study or a previous session, given as CSV files of
   parameters and objectives.
 - **Stopping early:** a front end can stop a study at any time, and every completed evaluation stays logged. Unity can
-  also stop when a participant gives a perfect rating.
+  also stop after two perfect ratings in a row.
 - **Several studies at once:** each study runs in its own backend process on its own port.
 - **Reproducibility:** a fixed random seed; BO and MOBO runs also record the model library, package versions and seed.
 - **Unity study flow:** the next design starts with a button, from your own code or automatically after a delay. An
@@ -273,7 +273,7 @@ shown [above](#one-optimizer-any-front-end) ([protocol](protocol/README.md)).
 ## Data and logs
 
 Every run writes semicolon-separated CSV files (observations, Pareto flags or best value, hypervolume, timings) to
-`<log root>/<user ID>/<condition ID>/run/`
+`<log root>/<user ID>/<condition ID>/run/` (CABOP: `.../CABOP/single/run/` or `.../CABOP/multi/run/`)
 ([manual 8.12](docs/unity-manual.md#812-output-files-and-metrics)). Everything stays on the local machine; use
 pseudonymous participant IDs.
 

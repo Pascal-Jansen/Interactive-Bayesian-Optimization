@@ -17,9 +17,9 @@
 # study factor: never switch it within a study.
 #
 # Kept identical across libraries on purpose:
-#   * the initial Sobol design: botorch-rust's own draw_sobol_samples uses another scrambled
-#     Sobol sequence, so the botorch_rs namespace draws the design with torch's SobolEngine
-#     exactly as BoTorch does (README 8.14/8.15 promise the same design across backends);
+#   * the initial Sobol design: the botorch_rs namespace draws it with torch's SobolEngine
+#     exactly as BoTorch does (README 8.14/8.15 promise the same design across backends).
+#     botorch-rust's own draw_sobol_samples gives the same points only since 0.4.1;
 #   * the BoTorch path itself: options, threads and names are what they were before.
 #
 # Standard library only at import, like context_support.py: torch, botorch and botorch_rs
@@ -260,8 +260,9 @@ def draw_sobol_samples(bounds, n, q, seed=None):
     """BoTorch's ``draw_sobol_samples(bounds, n, q, seed=seed)`` (no batch_shape), bit for bit.
 
     torch's SobolEngine with Owen scrambling, exactly as botorch.utils.sampling draws it, so
-    the initial design is identical whichever model library runs (botorch_rs's own
-    draw_sobol_samples uses another Sobol sequence). Returns an ``n x q x d`` tensor.
+    the initial design is identical whichever model library and version runs (botorch_rs's
+    own draw_sobol_samples used another Sobol sequence before 0.4.1). Returns an
+    ``n x q x d`` tensor.
     """
     from torch.quasirandom import SobolEngine
 
@@ -276,10 +277,10 @@ def draw_sobol_samples(bounds, n, q, seed=None):
 def acqf_options(library, base, seed, iteration):
     """``optimize_acqf`` options: ``base`` plus, on botorch_rs only, a per-iteration seed.
 
-    botorch_rs ignores torch.manual_seed and draws its raw samples and initial conditions from
-    its own generator; ``seed = SEED + iteration`` makes every suggestion reproducible and
-    different from the previous one (as BoTorch's global torch generator does after
-    torch.manual_seed). The BoTorch options stay exactly ``base``.
+    ``seed = SEED + iteration`` seeds botorch_rs's raw samples and initial conditions, so every
+    suggestion is reproducible and different from the previous one, whatever the botorch_rs
+    version (before 0.4.1 it ignored torch.manual_seed). BoTorch draws them from the global
+    torch generator after torch.manual_seed; its options stay exactly ``base``.
     """
     options = dict(base)
     if library == BOTORCH_RS:
@@ -391,7 +392,7 @@ def library_record(requested, library, reason, threads=None):
 
 
 def describe(library_info):
-    """'botorch 0.18.1' / 'botorch_rs 0.1.0-dev, 4 threads' for the console."""
+    """'botorch 0.19.0' / 'botorch_rs 0.4.1, 4 threads' for the console."""
     if not library_info:
         return BOTORCH
     text = f"{library_info['library']} {library_info.get('version') or ''}".strip()

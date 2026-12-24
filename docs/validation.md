@@ -45,3 +45,16 @@ Checked on macOS (Apple Silicon) on 28 October 2026 with Python 3.13; Unity 6000
 | Scenes and prefabs | No missing scripts in 9 scenes and 29 prefabs |
 
 Open before the final release: the renamed package in Unity 6000.6 and Unreal Engine 5.8 (builds, Play-mode runs with Python, rendering checks), and engine validation on macOS and Linux.
+
+## Dependency update after version 2.0.1
+
+Checked on macOS (Apple Silicon) on 24 December 2026 with Python 3.13, in fresh environments with the previous and the new pins: torch 2.16.0, BoTorch 0.19.0, botorch-rust 0.4.1, gpytorch 1.15.2, pandas 3.1.2, NumPy 2.5.5, SciPy 1.18.1, scikit-learn 1.10.0, loguru 0.8.0, and OpenBO at the commit above.
+
+| Check | Result |
+| --- | --- |
+| All Python tests with the real optimizers (`python -m pytest -q tests docs/standalone-bridge Unreal/tests Python/tests` with `BO_RUN_INTEGRATION_TESTS=1`) | 572 passed, none skipped, on the new pins; on the previous pins, the 569 tests that existed before this update passed |
+| Simulated studies on both sets of pins (BO, MOBO with two and three objectives, DBO, CABOP; BoTorch and botorch-rust; two seeds; 8 sampling and 12 optimization iterations) | Same sampling designs; final best objective or hypervolume within 1% |
+| Unity EditMode tests, compilation and shipped scenes (Unity 6000.4.7f1) | Passed, no compiler errors or warnings |
+| Wheels for the new pins | Available for Windows x64, macOS arm64, Linux x86-64 and Linux arm64 (Python 3.13) |
+
+Windows, Linux and Unreal Engine were not run with the new pins.

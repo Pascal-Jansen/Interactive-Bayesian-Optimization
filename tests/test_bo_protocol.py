@@ -16,6 +16,7 @@ import itertools
 import json
 import os
 import pathlib
+import socket
 import sys
 import tempfile
 import types
@@ -192,6 +193,28 @@ class ObjectivesWaitTests(_ProtocolTestCase):
             self.p.reset_receive_state()
             with self.assertRaisesRegex(RuntimeError, "non-dict 'values'"):
                 self.p.recv_objectives_blocking(FakeConn([json_line(msg)]))
+
+    def test_a_boolean_is_not_an_objective_value(self):
+        with self.assertRaisesRegex(ValueError, "'o0' must be numeric, got True"):
+            self.p.recv_objectives_blocking(FakeConn([json_line({"type": "objectives", "values": {"o0": True}})]))
+
+    def test_a_second_answer_to_one_design_is_refused(self):
+        def send_two(second_answer):
+            self.p.reset_receive_state()
+            backend, client = socket.socketpair()
+            with backend, client:
+                self.p.send_json_line(backend, {"type": "parameters", "values": {"p0": 0.1}, "iteration": 1})
+                client.sendall(json_line({"type": "objectives", "values": {"o0": 1.0}}))
+                self.assertEqual(self.p.recv_objectives_blocking(backend), {"o0": 1.0})
+                client.sendall(second_answer)
+                self.p.send_json_line(backend, {"type": "coverage", "value": 1.0})
+                self.p.send_json_line(backend, {"type": "parameters", "values": {"p0": 0.2}, "iteration": 2})
+                return self.p.recv_json_message(backend)
+
+        with self.assertRaisesRegex(RuntimeError, "objectives twice for one design"):
+            send_two(json_line({"type": "objectives", "values": {"o0": 1.0}}))
+        # Other early messages stay readable.
+        self.assertEqual(send_two(json_line({"type": "stop"})), {"type": "stop"})
 
     def test_closed_connection_returns_none(self):
         self.assertIsNone(self.p.recv_objectives_blocking(FakeConn([])))
@@ -475,6 +498,29 @@ class InitHelperTests(_ProtocolTestCase):
         self.assertEqual(self.p.parse_user_ids({}), ("-1", "-1", "-1", "-1", "-1"))
         self.assertEqual(out.getvalue(), "")
 
+    def test_folder_names_windows_cannot_create_are_changed(self):
+        for name, folder in (("CON", "_CON"), ("aux", "_aux"), ("nul.1", "_nul.1"), ("COM1", "_COM1"),
+                             ("control", "control"), ("COM10", "COM10"), ("CON_A", "CON_A"), ("P\u0080", "P_")):
+            self.assertEqual(self.p.normalize_log_folder_token(name), folder)
+
+    def test_keys_are_checked_at_init(self):
+        def parse(parameters=("p0", "p1"), objectives=("o0",), n=2):
+            return self.p.parse_keys({"parameters": [{"key": k} for k in parameters],
+                                      "objectives": [{"key": k} for k in objectives]}, n, 1, ("Phase", "IsBest"))
+
+        self.assertEqual(parse()[2:], (["p0", "p1"], ["o0"]))
+        for arguments, message in (
+            ({"parameters": ("p0", " ")}, "Every parameter needs a non-empty text key"),
+            ({"parameters": ("p0", None)}, "Every parameter needs a non-empty text key"),
+            ({"objectives": (7,)}, "Every objective needs a non-empty text key"),
+            ({"parameters": ("p0", "p0")}, "Duplicate parameter keys"),
+            ({"n": 3}, r"lists 2 parameter\(s\), but nParameters is 3"),
+            ({"objectives": ("p0",)}, "must be distinct"),
+            ({"objectives": ("IsBest",)}, "collide with log columns"),
+        ):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(ValueError, message):
+                parse(**arguments)
+
     def test_config_getters(self):
         cfg = {"i": "3", "f": "0.5", "b": "TRUE", "s": " RBF ", "n": None}
         self.assertEqual(self.p.get_cfg_int(cfg, "i"), 3)
@@ -738,6 +784,40 @@ class BackendProtocolTests(unittest.TestCase):
             df = reset_protocol_state().read_semicolon_csv(str(p), preserve_strings=True)
             self.assertEqual(list(df.columns), ["p0", "Context"])
             self.assertEqual(list(df["Context"]), ["007"])
+
+    @staticmethod
+    def pad_keys(init):
+        """The same study with a space around every key (Unity trims keys, other clients may not)."""
+        for item in init["parameters"] + init["objectives"]:
+            item["key"] = f" {item['key']} "
+        return init
+
+    def test_keys_with_surrounding_spaces_survive_the_whole_study(self):
+        # The log is read back after sampling; trimmed column names no longer matched the keys there.
+        for name, (loader, n_obj, config, args, folder) in BACKENDS.items():
+            with self.subTest(backend=name):
+                chunks = [json_line({"type": "objectives", "values": {f" {k} ": v for k, v in values.items()}})
+                          for values in _replies(n_obj, 4)]
+                _, _, sent = self.run_main(loader(), self.pad_keys(_init(n_obj, **config)), chunks, args)
+                designs = [m for m in sent if m["type"] == "parameters"]
+                self.assertEqual([list(m["values"]) for m in designs], [[" p0 "]] * 4)
+                self.assertEqual(self.observation_iterations(folder), [1, 2, 3, 4])
+                self.assertEqual(sent[-1]["type"], "optimization_finished")
+
+    def test_warm_start_headers_match_keys_with_surrounding_spaces(self):
+        for name in ("bo", "mobo", "dbo", "cabop"):
+            loader, n_obj, config, args, folder = BACKENDS[name]
+            with self.subTest(backend=name):
+                with tempfile.TemporaryDirectory() as init_root:
+                    pd.DataFrame({"p0": [2.0, 7.0]}).to_csv(os.path.join(init_root, "x.csv"), sep=";", index=False)
+                    pd.DataFrame({f" o{j} ": [3.0, 6.0] for j in range(n_obj)}).to_csv(
+                        os.path.join(init_root, "y.csv"), sep=";", index=False)
+                    chunks = [json_line({"type": "objectives", "values": {f" {k} ": v for k, v in values.items()}})
+                              for values in _replies(n_obj, 2)]
+                    init = self.pad_keys(_init(n_obj, warmStart=True, initialParametersDataPath="x.csv",
+                                               initialObjectivesDataPath="y.csv", **config))
+                    self.run_main(loader(), init, chunks, args, env={"BO_INIT_ROOT": init_root})
+                self.assertEqual(self.observation_iterations(folder), [3, 4])
 
     def test_stop_request_ends_every_backend_cleanly(self):
         for name, (loader, n_obj, config, args, folder) in BACKENDS.items():

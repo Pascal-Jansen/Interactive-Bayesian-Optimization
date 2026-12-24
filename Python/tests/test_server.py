@@ -1,11 +1,13 @@
 """Tests for interactive_bo.server: launching ibo_server.py (a stand-in script; standard library only)."""
 
+import io
 import json
 import os
 import pathlib
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest import mock
 
@@ -13,26 +15,31 @@ _CORE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE_DIR not in sys.path:
     sys.path.insert(0, _CORE_DIR)
 
-from interactive_bo import IboClient, launch_server  # noqa: E402
+from interactive_bo import IboClient, ProtocolError, launch_server  # noqa: E402
 from interactive_bo import server as server_module  # noqa: E402
+from interactive_bo.demo import run_demo  # noqa: E402
 from interactive_bo.server import READY_LINE  # noqa: E402
 
 # Behaves like the real server on the wire: prints the ready line, serves one session, exits.
 FAKE_SERVER = textwrap.dedent(f"""
-    import json, os, socket
+    import json, os, socket, time
     print("env", json.dumps({{k: os.environ.get(k) for k in ("BO_PORT", "BO_LOG_ROOT", "BO_INIT_ROOT")}}), flush=True)
     print("cwd", os.getcwd(), flush=True)
     s = socket.socket()
     s.bind(("127.0.0.1", int(os.environ["BO_PORT"])))
     s.listen(1)
     print({READY_LINE!r}, flush=True)
-    conn, _ = s.accept()
+    conn, addr = s.accept()
+    print("Connected by", addr, flush=True)
     reader = conn.makefile("r", encoding="utf-8")
     init = json.loads(reader.readline())
     conn.sendall((json.dumps({{"type": "parameters", "values": {{"x": 0.5}}, "iteration": 1}}) + "\\n").encode())
-    reader.readline()
-    conn.sendall(b'{{"type": "optimization_finished"}}\\n')
+    last = reader.readline()
+    if "stop" not in last:
+        conn.sendall(b'{{"type": "optimization_finished"}}\\n')
     conn.close()
+    time.sleep(0.5)  # the real server still writes its logs here
+    print("logs saved", flush=True)
 """)
 
 
@@ -65,6 +72,48 @@ class LaunchTests(unittest.TestCase):
         self.assertTrue(log_root.is_dir())
         cwd_line = next(line for line in server.output if line.startswith("cwd "))
         self.assertEqual(pathlib.Path(cwd_line[4:]).resolve(), self.backend_dir.parent.resolve())
+
+    def test_leaving_the_block_lets_the_server_save_its_logs(self):
+        self.write_server(FAKE_SERVER)
+        for end in ("report", "stop"):
+            with self.subTest(end=end):
+                with launch_server(backend_dir=self.backend_dir, log_root=self.root / "logs", ready_timeout=30) as server:
+                    with IboClient(port=server.port, timeout=10) as client:
+                        client.start({"type": "init"})
+                        client.next_design()
+                        if end == "report":
+                            client.report({"o": 1.0})
+                            self.assertIsNone(client.next_design())
+                        else:
+                            client.stop("participant left")
+                self.assertEqual(server.process.returncode, 0)
+                self.assertEqual(server.output[-1], "logs saved")
+
+    def test_leaving_the_block_ends_an_unused_server_at_once(self):
+        self.write_server(FAKE_SERVER)
+        begin = time.monotonic()
+        with launch_server(backend_dir=self.backend_dir, log_root=self.root / "logs", ready_timeout=30) as server:
+            started = time.monotonic()
+        self.assertLess(time.monotonic() - started, 5.0, f"started after {started - begin:.1f} s")
+        self.assertIsNotNone(server.process.returncode)
+
+    def test_echo_survives_a_console_that_cannot_show_a_character(self):
+        self.write_server(FAKE_SERVER.replace('print("logs saved"', 'print("Gr\u00f6\u00dfe \u2192 1")\nprint("logs saved"'))
+        console = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with mock.patch.object(sys, "stdout", console):
+            with launch_server(backend_dir=self.backend_dir, log_root=self.root / "logs", ready_timeout=30, echo=True) as server:
+                with IboClient(port=server.port, timeout=10) as client:
+                    client.start({"type": "init"})
+                    client.next_design()
+                    client.report({"o": 1.0})
+                    self.assertIsNone(client.next_design())
+        self.assertEqual(list(server.output)[-2:], ["Gr\u00f6\u00dfe \u2192 1", "logs saved"])
+        self.assertIn(b"logs saved", console.buffer.getvalue())
+
+    def test_a_failing_demo_shows_the_server_output(self):
+        self.write_server(FAKE_SERVER.split("init =")[0] + 'reader.readline()\nprint("no optimizer here", flush=True)\n')
+        with self.assertRaisesRegex(ProtocolError, r"(?s)ended early.*no optimizer here"):
+            run_demo(log_root=str(self.root / "logs"), backend_dir=str(self.backend_dir))
 
     def test_a_server_that_fails_at_startup_reports_its_output(self):
         self.write_server('print("Traceback: no module named torch", flush=True)\nraise SystemExit(3)\n')

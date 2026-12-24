@@ -1462,9 +1462,10 @@ namespace BayesianOptimization.Scripts
             }
 
             // After a stop message or optimization_finished Python exits by itself: it closes the connection (which
-            // ends the receive thread), then saves logs that were locked and exits. Give it a moment before the
-            // process is terminated.
-            if ((_stopMessageSent || _optimizationFinished) && _connectThread != null &&
+            // ends the receive thread), then saves logs that were locked and exits. After an error it closes the
+            // connection first as well, and PythonStarter shows the reason only if it exits by itself. Give it a
+            // moment before the process is terminated.
+            if ((_stopMessageSent || _optimizationFinished || _connectionClosedByPeer) && _connectThread != null &&
                 _connectThread != Thread.CurrentThread)
             {
                 var grace = System.Diagnostics.Stopwatch.StartNew();
