@@ -138,6 +138,7 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
             with self.assertWarnsRegex(RuntimeWarning, "no fit.*NumPy"):
                 pref.best_design()
 
+    @unittest.skipUnless(_botorch_pairwise_available(), "requires real BoTorch pairwise_gp")
     def test_seed_decides_the_order_of_the_botorch_pair(self) -> None:
         restore_real_modules()
         state = np.random.get_state()
