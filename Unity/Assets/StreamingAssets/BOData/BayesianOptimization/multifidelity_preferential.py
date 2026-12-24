@@ -2,7 +2,7 @@
 
 Only ``numpy`` and torch-free sibling modules are imported at module scope so the
 module loads cleanly in lightweight CI jobs while dispatching to BoTorch
-(``SingleTaskMultiFidelityGP``, ``AffineFidelityCostModel``, ``PairwiseGP``,
+(``SingleTaskMultiFidelityGP``, ``PairwiseGP``,
 ``PairwiseLaplaceMarginalLogLikelihood``, ``AnalyticExpectedUtilityOfBestOption``)
 whenever ``torch`` and ``botorch`` are installed.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import warnings
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -27,12 +28,19 @@ def _norm_cdf(z: np.ndarray) -> np.ndarray:
     return 0.5 * (1.0 + erf_vec(z / math.sqrt(2.0)))
 
 
+def _warn_numpy_fallback(error: Exception) -> None:
+    warnings.warn(
+        f"BoTorch failed ({type(error).__name__}: {error}); this call uses the NumPy surrogate.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
 def _botorch_multifidelity_available() -> bool:
     try:
         import torch  # noqa: F401
         from botorch.fit import fit_gpytorch_mll  # noqa: F401
         from botorch.models import SingleTaskMultiFidelityGP  # noqa: F401
-        from botorch.models.cost import AffineFidelityCostModel  # noqa: F401
 
         return not getattr(torch, "_IBO_STUB", False) and hasattr(torch.Tensor, "backward")
     except Exception:
@@ -76,8 +84,9 @@ class MultiFidelitySuggestion:
 class MultiFidelitySurrogateOptimizer:
     """Joint multi-fidelity surrogate bridging low-cost simulation and high-cost human trials.
 
-    Uses BoTorch ``SingleTaskMultiFidelityGP`` + ``AffineFidelityCostModel`` when available
-    and an exact Cholesky co-kriging product-kernel GP fallback when running without PyTorch.
+    Uses BoTorch ``SingleTaskMultiFidelityGP`` when available and otherwise a NumPy GP with a
+    fixed product kernel over design and fidelity. Designs are ranked by expected improvement
+    at full fidelity, multiplied by a fidelity factor and divided by cost.
     """
 
     def __init__(
@@ -240,7 +249,8 @@ class MultiFidelitySurrogateOptimizer:
                 mean = post.mean.cpu().numpy().reshape(n_q, m)
                 std = np.sqrt(np.maximum(post.variance.cpu().numpy().reshape(n_q, m), 1e-9))
             return mean, std
-        except Exception:
+        except Exception as error:
+            _warn_numpy_fallback(error)
             return self._predict_oriented_numpy(x_query, s_query)
 
     def predict(
@@ -503,8 +513,8 @@ class PreferentialPairwiseOptimizer:
                     mean = post.mean.cpu().numpy().reshape(-1)
                     std = np.sqrt(np.maximum(post.variance.cpu().numpy().reshape(-1), 1e-9))
                 return mean, std
-            except Exception:
-                pass
+            except Exception as error:
+                _warn_numpy_fallback(error)
 
         mean_np, cov_np = self._laplace_posterior_numpy(x_q)
         std_np = np.sqrt(np.maximum(np.diag(cov_np), 1e-9))
@@ -540,28 +550,36 @@ class PreferentialPairwiseOptimizer:
                     PairwiseLaplaceMarginalLogLikelihood,
                 )
                 from botorch.optim import optimize_acqf
+                from botorch.utils.sampling import manual_seed
 
-                datapoints = torch.tensor(np.vstack(self._points_unit), dtype=torch.double)
-                comps = torch.tensor(self._comparisons, dtype=torch.long)
-                model = PairwiseGP(datapoints, comps)
-                mll = PairwiseLaplaceMarginalLogLikelihood(model.likelihood, model)
-                fit_gpytorch_mll(mll)
-                acqf = AnalyticExpectedUtilityOfBestOption(pref_model=model)
-                bounds = torch.stack(
-                    [torch.zeros(d, dtype=torch.double), torch.ones(d, dtype=torch.double)]
-                )
-                pair, _ = optimize_acqf(
-                    acq_function=acqf,
-                    bounds=bounds,
-                    q=2,
-                    num_restarts=4,
-                    raw_samples=64,
-                )
+                seed = int(self.rng.integers(2**31))
+                numpy_state = np.random.get_state()
+                np.random.seed(seed)  # PairwiseGP perturbs its start values with np.random
+                try:
+                    with manual_seed(seed):
+                        datapoints = torch.tensor(np.vstack(self._points_unit), dtype=torch.double)
+                        comps = torch.tensor(self._comparisons, dtype=torch.long)
+                        model = PairwiseGP(datapoints, comps)
+                        mll = PairwiseLaplaceMarginalLogLikelihood(model.likelihood, model)
+                        fit_gpytorch_mll(mll)
+                        acqf = AnalyticExpectedUtilityOfBestOption(pref_model=model)
+                        bounds = torch.stack(
+                            [torch.zeros(d, dtype=torch.double), torch.ones(d, dtype=torch.double)]
+                        )
+                        pair, _ = optimize_acqf(
+                            acq_function=acqf,
+                            bounds=bounds,
+                            q=2,
+                            num_restarts=4,
+                            raw_samples=64,
+                        )
+                finally:
+                    np.random.set_state(numpy_state)
                 p_np = pair.detach().cpu().numpy()
                 if float(np.linalg.norm(p_np[0] - p_np[1])) > 1e-5:
                     return self._from_unit(p_np[0]), self._from_unit(p_np[1])
-            except Exception:
-                pass
+            except Exception as error:
+                _warn_numpy_fallback(error)
 
         # Analytic bivariate EUBO over anchor (incumbent / top Thompson draws) vs candidate pool
         pool = np.vstack(

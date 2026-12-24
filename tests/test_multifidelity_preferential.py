@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -132,6 +133,23 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
         best = pref.best_design()
         self.assertAlmostEqual(best["gain"], p_good["gain"], places=9)
         self.assertAlmostEqual(best["elevation"], p_good["elevation"], places=9)
+
+        with mock.patch("botorch.fit.fit_gpytorch_mll", side_effect=RuntimeError("no fit")):
+            with self.assertWarnsRegex(RuntimeWarning, "no fit.*NumPy"):
+                pref.best_design()
+
+    def test_seed_decides_the_order_of_the_botorch_pair(self) -> None:
+        restore_real_modules()
+        state = np.random.get_state()
+        self.addCleanup(np.random.set_state, state)
+        pairs = []
+        for global_seed in range(8):
+            pref = PreferentialPairwiseOptimizer(self.params[:1], seed=1, backend="botorch")
+            for better, worse in ((0.75, 0.45), (0.45, 0.10), (0.75, 0.10)):
+                pref.observe_preference({"gain": better}, {"gain": worse})
+            np.random.seed(global_seed)
+            pairs.append([design["gain"] for design in pref.suggest_pair()])
+        np.testing.assert_allclose(pairs, [pairs[0]] * len(pairs), atol=1e-6)
 
 
 if __name__ == "__main__":
