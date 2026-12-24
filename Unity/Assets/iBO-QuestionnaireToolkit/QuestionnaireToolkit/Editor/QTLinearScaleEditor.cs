@@ -66,17 +66,17 @@ namespace QuestionnaireToolkit.Editor
         
             GUILayout.BeginHorizontal();
             GUILayout.Label("Answer Mandatory",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            answerRequired.boolValue = EditorGUILayout.Toggle( answerRequired.boolValue);
+            QTEditorFields.Toggle(answerRequired);
             GUILayout.EndHorizontal();
         
             GUILayout.BeginHorizontal();
             GUILayout.Label("Header Name",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            headerName.stringValue = EditorGUILayout.TextArea( headerName.stringValue );
+            QTEditorFields.TextArea(headerName);
             GUILayout.EndHorizontal();
         
             GUILayout.BeginHorizontal();
             GUILayout.Label("Question",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            question.stringValue = EditorGUILayout.TextArea( question.stringValue );
+            QTEditorFields.TextArea(question);
             GUILayout.EndHorizontal();
 
             //draw the list using GUILayout, you can of course specify your own position and label
@@ -84,11 +84,11 @@ namespace QuestionnaireToolkit.Editor
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("Answer Option",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            answerOption.stringValue = EditorGUILayout.TextArea( answerOption.stringValue );
+            QTEditorFields.TextArea(answerOption);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Answer Value",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            answerValue.stringValue = EditorGUILayout.TextArea( answerValue.stringValue );
+            QTEditorFields.TextArea(answerValue);
             GUILayout.EndHorizontal();
             
             if (GUILayout.Button("Add Option")) { linearScale.AddOption(); }

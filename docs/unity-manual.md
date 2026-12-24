@@ -382,7 +382,7 @@ The scene writes four objectives:
 | `accuracy` | Minimize | Raw mean click distance to the current target center in pixels, configured with bounds `0..1300`. |
 | `usability` | Maximize | Average of the two usability slider items, for example `usability1` and `usability2`. |
 
-Unity writes raw objective values to `BoForUnityManager`; the BO backend normalizes them using the objective lower/upper bounds from the inspector. The speed upper bound uses 30,000 ms because the default task has 10 trials, making 3 seconds per click the upper range before backend clamping. The accuracy upper bound uses 1300 px, derived from the default 1920 x 1080 reference resolution, 120 x 96 play-area padding, and max ring diameter of 760 px; this covers the farthest relevant click-to-target-center distance in the default task layout.
+Unity writes raw objective values to `BoForUnityManager`; the BO backend normalizes them using the objective lower/upper bounds from the inspector. The speed upper bound of 30,000 ms covers the whole round: 6 seconds per click with the 5 trials of the provided scene, 3 seconds with 10 trials (the default of a newly added `FittsLawTask`). The accuracy upper bound uses 1300 px, derived from the default 1920 x 1080 reference resolution, 120 x 96 play-area padding, and max ring diameter of 760 px; this covers the farthest relevant click-to-target-center distance in the default task layout.
 
 Speed and accuracy should therefore be configured in raw units in the Unity inspector. Do not pre-normalize them in Unity; the Python backend performs normalization from the configured objective bounds.
 
@@ -579,6 +579,7 @@ The index follows the order of the parameter list visible in the Unity inspector
 
 By default, *QuestionnaireToolkit* updates objective values in each iteration.
 If you want to override or set them manually, you can write into the *objective* list on the *BOforUnityManager* instance.
+The manager empties `values` before each evaluation, so add your measurements instead of assigning them by index.
 Example:
 ```csharp
 BoForUnityManager bo = BoForUnityManager.Instance;
@@ -587,27 +588,26 @@ var i = 0;
 // during an iteration, assign the i-th objective
 // this assumes that there is only one sub-measure for this objective:
 var myScore = 1.5f;
-bo.objectives[i].value.values[0] = myScore;
+bo.objectives[i].value.values.Clear();
+bo.objectives[i].value.values.Add(myScore);
 
 // if you want to assign more than one sub-measure use the following...
 // their average value will be sent to the optimizer as a single value for this objective
 var myScoreA = 7.1f;
 var myScoreB = 10f;
 var myScoreC = 3.24f;
-bo.objectives[i].value.values[0] = myScoreA;
-bo.objectives[i].value.values[1] = myScoreB;
-bo.objectives[i].value.values[2] = myScoreC;
-
-// the following lines are necessary if you did not define the number of sub-measures in the inspector view
+// (set numberOfSubMeasures here or in the inspector view)
 bo.objectives[i].value.numberOfSubMeasures = 3;
+bo.objectives[i].value.values.Clear();
 bo.objectives[i].value.values.Add(myScoreA);
 bo.objectives[i].value.values.Add(myScoreB);
 bo.objectives[i].value.values.Add(myScoreC);
 
 // or multiple objectives
 for (int j = 0; j < bo.objectives.Count; j++) {
-   bo.objectives[j].value.values[0] = myScore + j;
-   Debug.Log($"Objective {j} ({bo.objectives[j].value.values[0]}) = {myScore + j}");
+   bo.objectives[j].value.values.Clear();
+   bo.objectives[j].value.values.Add(myScore + j);
+   Debug.Log($"Objective {j} ({bo.objectives[j].key}) = {bo.objectives[j].value.values[0]}");
 }
 ```
 The index follows the order of the objective list visible in the Unity inspector view.
@@ -675,7 +675,7 @@ CABOP inspector settings:
 
 * **CABOP Use Cost Aware Acquisition**: enables EI-per-cost behavior.
 * **CABOP Update Rule**: `Actual` (recommended), `Intended`, or `Both`.
-* **CABOP Enable Cost Budget** + **CABOP Max Cumulative Cost**: optional stopping criterion in addition to iteration counts.
+* **CABOP Enable Cost Budget** + **CABOP Max Cumulative Cost** (above 0): optional stopping criterion in addition to iteration counts.
 * **CABOP Group Costs**: group-level `unchanged/swapped/acquired` costs for both model cost (`cost`) and realized cost (`actual_cost`).
 * **CABOP Tolerance** (per parameter): how close, as a fraction of the parameter's range, a proposal must be to an earlier design to reuse it. CABOP's cost model measures all distances this way, so a parameter's units (e.g. pixels vs. a 0–1 slider) do not change what counts as the same prototype. The backend prints each tolerance in parameter units at startup. Up to version 1.8.0 the tolerance was in parameter units: divide such a value by the range to convert it (e.g. 2 on `[18, 64]` → `0.0435`); values outside `[0, 1]` are refused.
 
@@ -832,7 +832,7 @@ How this is handled:
 #### 8.10.6 Perfect Rating Settings
 
 * Disabled by default.
-* Enable **Perfect Rating** to terminate when a perfect rating is achieved.
+* Enable **Perfect Rating** to end the optimization when a participant gives a perfect rating (every objective at its best bound) in two evaluations in a row. A single perfect rating does not end it.
 * If **Perfect Rating In Initial Rounds** is checked (visible only when perfect rating is active), a perfect rating can also terminate during sampling.
 * The check uses the value sent to Python: the mean of the objective's numeric sub-measures, so an unanswered optional item does not prevent a perfect rating.
 * When a perfect rating ends the optimization early, Unity sends the backend a stop request: `output.txt` shows `Stop requested by Unity: perfect_rating`, the backend exits normally, and every rated design is in the logs (with final `IsBest`/`IsPareto` flags, also during sampling). If **Enable Final Design Round** is active, the final-design round follows exactly as after a full run.
@@ -1280,7 +1280,7 @@ A development version can be built from source with a Rust toolchain
 | Fitts law questionnaire says required items are missing | Aesthetics/usability slider items are not present or their `Header Name` values do not match the objective keys/submeasure names | Create the items manually in the scene. Use `aesthetics` and either `usability` or submeasure headers such as `usability1` and `usability2`. |
 | Fitts law target buttons overlap | `button_distance` is too small for the current `button_size`/`targetCount`, or values were edited outside the recommended ranges | Use the default constrained bounds or increase `button_distance`. The runtime shrinks an unsafe layout (logged as `AppliedLayoutAdjusted = TRUE` with a warning), but the inspector bounds should still be kept feasible. |
 | Errors every frame about `UnityEngine.Input` ("You are trying to read Input using the UnityEngine.Input class, but you have switched active Input handling to Input System package") | The project uses only the Input System, and an EventSystem in the scene still has a `StandaloneInputModule` | EventSystems the toolkit creates now get `InputSystemUIInputModule`. Replace a `StandaloneInputModule` saved in your scene (select the EventSystem; Unity offers a "Replace with InputSystemUIInputModule" button), or set Active Input Handling to `Both`. |
-| Logs appear under a suffixed user folder such as `_1` | The requested `User ID` already had a folder for this `Condition ID` (the condition was run before with the same ID) | This is expected overwrite protection. Use the suffixed folder as the current run's user folder, or give the participant a new ID. |
+| Logs appear under a suffixed user folder such as `_1` | The requested `User ID` already had a folder for this `Condition ID` (the condition was run, or at least started, before with the same ID; the folder is reserved when Play starts, so a start that failed counts too) | This is expected overwrite protection. Use the suffixed folder as the current run's user folder, or give the participant a new ID. To use the plain ID after a failed start, delete that start's folder if it holds no participant data. |
 | `Warning: could not write ...ObservationsPerEvaluation.csv` in `output.txt` | The log is open in a program that locks it (Excel on Windows) | Nothing is lost and the study continues. Close the file: the backend saves it at the next evaluation and deletes `<name>.unsaved.csv`. If that copy is still there after the session, it is the complete log; use it in place of the original. |
 | Error `… The row was written to '…_finaldesign_<timestamp>.csv' instead` | `ObservationsPerEvaluation.csv` was open in another program when the final-design row was appended | Close log files during sessions; append the row from the fallback file before analysis. |
 | `Received a malformed JSON line from Unity while waiting for objectives` | Unity sent an objectives reply that is not valid JSON | Check the payload preview in the error. The backend stops at once instead of waiting an hour for objectives that cannot arrive. |

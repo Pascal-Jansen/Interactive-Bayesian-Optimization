@@ -42,22 +42,22 @@ namespace QuestionnaireToolkit.Editor
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("Answer Mandatory",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            answerRequired.boolValue = EditorGUILayout.Toggle( answerRequired.boolValue);
+            QTEditorFields.Toggle(answerRequired);
             GUILayout.EndHorizontal();
         
             GUILayout.BeginHorizontal();
             GUILayout.Label("Header Name",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            headerName.stringValue = EditorGUILayout.TextArea( headerName.stringValue );
+            QTEditorFields.TextArea(headerName);
             GUILayout.EndHorizontal();
         
             GUILayout.BeginHorizontal();
             GUILayout.Label("Question",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            question.stringValue = EditorGUILayout.TextArea( question.stringValue );
+            QTEditorFields.TextArea(question);
             GUILayout.EndHorizontal();
             
             GUILayout.BeginHorizontal();
             GUILayout.Label("Placeholder Text",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            placeholderText.stringValue = EditorGUILayout.TextArea( placeholderText.stringValue );
+            QTEditorFields.TextArea(placeholderText);
             GUILayout.EndHorizontal();
 
             serializedObject.ApplyModifiedProperties();

@@ -59,7 +59,7 @@ from bo_protocol import (
     SOCKET_ACCEPT_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, StopRequested,
     accept_unity_connection, append_csv_rows, close_connection, configure_listener_socket,
     create_csv_file, flush_pending_logs, get_cfg_bool, get_cfg_float, get_cfg_int,
-    get_unique_folder, log_exists, parse_obj_init, parse_param_init, parse_user_ids,
+    get_unique_folder, log_exists, parse_keys, parse_obj_init, parse_param_init, parse_user_ids,
     read_observation_log, receive_init_message, recv_objectives_blocking, send_json_line,
     validate_objective_bounds, validate_parameter_bounds, validate_raw_samples,
     write_csv_rows, write_data_to_csv, write_dataframe_csv, write_log_text,
@@ -839,24 +839,6 @@ def rewrite_pareto_flags(y_all_norm):
     write_dataframe_csv(obs_csv, df)
 
 
-def settle_pareto_flags(logged_rows):
-    """IsPareto over the rows logged so far, for a run that ends early; never raises.
-
-    Sampling rows are logged with a provisional FALSE and flagged only after the last of them,
-    so a stop during the sampling phase (Unity's perfect-rating stop can come in the initial
-    rounds) or an error left every logged row FALSE, and FinalDesignSelector found no Pareto
-    design for the participant. The run is ending for another reason, which a failure here
-    must not hide.
-    """
-    if not logged_rows:
-        return
-    try:
-        rewrite_pareto_flags(np.vstack(logged_rows))
-    except Exception as e:
-        print(f"Warning: could not update IsPareto in ObservationsPerEvaluation.csv: "
-              f"{type(e).__name__}: {e}", flush=True)
-
-
 def save_hypervolume_to_file(hvs, iteration, ref_point):
     append_csv_rows(
         os.path.join(PROJECT_PATH, "HypervolumePerEvaluation.csv"),
@@ -1055,7 +1037,6 @@ def meta_execute(conn, seed, iterations, initial_samples):
     weights_csv = os.path.join(PROJECT_PATH, "MetaWeightsPerEvaluation.csv")
     write_csv_rows(weights_csv, [*WEIGHTS_LOG_COLUMNS, *source_names], [])
 
-    logged = []  # objective rows in ObservationsPerEvaluation.csv (settle_pareto_flags)
     try:
         # ---- sampling phase (Sobol, evaluated one-by-one through Unity) ----
         x_init = draw_initial_unit_samples(initial_samples, PROBLEM_DIM, seed)
@@ -1068,7 +1049,7 @@ def meta_execute(conn, seed, iterations, initial_samples):
             y_row = objective_function(conn, x_init[i], i + 1)
             y_rows.append(y_row)
             append_observation_row(i + 1, 'sampling', y_row, x_init[i])
-            logged.append(y_row)
+            rewrite_pareto_flags(np.vstack(y_rows))  # correct after every row, however the run ends
             send_json_line(conn, {"type": "tempCoverage", "value": float(i + 1) / float(max(1, initial_samples))})
             # Observed one by one (the same final state as one batched observe), so openbo's
             # hypervolume after this evaluation is available for the log.
@@ -1080,7 +1061,6 @@ def meta_execute(conn, seed, iterations, initial_samples):
 
         x_all = np.asarray(x_init, dtype=np.float64)
         y_all = np.vstack(y_rows)
-        rewrite_pareto_flags(y_all)
 
         # ---- optimization phase (ask/tell against openbo) ----
         for it in range(1, iterations + 1):
@@ -1098,7 +1078,6 @@ def meta_execute(conn, seed, iterations, initial_samples):
             y_all = np.vstack([y_all, y_row.reshape(1, -1)])
 
             append_observation_row(iteration, 'optimization', y_row, x_next[0])
-            logged.append(y_row)
             rewrite_pareto_flags(y_all)
             hvs.append(latest_hypervolume(optimizer, iteration))
             save_hypervolume_to_file(hvs, iteration, ref_point)
@@ -1107,12 +1086,9 @@ def meta_execute(conn, seed, iterations, initial_samples):
 
         send_json_line(conn, {"type": "optimization_finished"})
     except StopRequested as e:
-        settle_pareto_flags(logged)
         state_log.finish("stop_requested", str(e))
         raise
     except BaseException as e:
-        if isinstance(e, Exception):
-            settle_pareto_flags(logged)
         state_log.finish("error", f"{type(e).__name__}: {e}")
         raise
     state_log.finish("completed")
@@ -1194,7 +1170,7 @@ def main():
             raise ValueError(f"metaDecayRate must be in [0, 1], got {META_DECAY_RATE}")
 
         # Explicit scope guards: fail fast instead of silently ignoring configuration.
-        if bool(cfg.get("warmStart", False)):
+        if get_cfg_bool(cfg, "warmStart", default=False):
             raise ValueError(
                 "The Meta-TAF backend does not support warm start: population models are "
                 "its transfer mechanism. Disable Warm Start or use the BoTorch backend."
@@ -1208,30 +1184,8 @@ def main():
 
         USER_ID, CONDITION_ID, GROUP_ID, USER_LOG_ID, CONDITION_LOG_ID = parse_user_ids(init_msg)
 
-        parameters = init_msg.get("parameters", []) or []
-        objectives = init_msg.get("objectives", []) or []
-        parameter_names = [p.get("key") for p in parameters]
-        objective_names = [o.get("key") for o in objectives]
-
-        if len(set(parameter_names)) != len(parameter_names):
-            raise ValueError("Duplicate parameter keys detected in init message.")
-        if len(set(objective_names)) != len(objective_names):
-            raise ValueError("Duplicate objective keys detected in init message.")
-        overlap = sorted(set(parameter_names).intersection(set(objective_names)))
-        if overlap:
-            raise ValueError(f"Parameter and objective keys must be distinct. Overlap: {overlap}")
-        reserved = sorted(set(LOG_FIXED_COLUMNS).intersection(parameter_names + objective_names))
-        if reserved:
-            raise ValueError(
-                f"Parameter/objective key(s) {reserved} collide with the fixed columns of "
-                f"ObservationsPerEvaluation.csv {list(LOG_FIXED_COLUMNS)}; rename them "
-                "(the duplicated column would abort the run after the sampling phase)."
-            )
-        if len(parameter_names) != PROBLEM_DIM:
-            raise ValueError(f"parameter_names len {len(parameter_names)} != nParameters {PROBLEM_DIM}")
-        if len(objective_names) != NUM_OBJS:
-            raise ValueError(f"objective_names len {len(objective_names)} != nObjectives {NUM_OBJS}")
-
+        parameters, objectives, parameter_names, objective_names = parse_keys(
+            init_msg, PROBLEM_DIM, NUM_OBJS, LOG_FIXED_COLUMNS)
         parameters_info = [parse_param_init(p.get("init")) for p in parameters]
         objectives_info = [parse_obj_init(o.get("init")) for o in objectives]
         validate_parameter_bounds(parameter_names, parameters_info, "MetaTAF")

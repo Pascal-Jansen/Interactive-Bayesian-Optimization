@@ -619,13 +619,21 @@ class BayesOpt:
         else:
             # Multi-start L-BFGS-B optimization
             u_best = None
-            for _ in range(n_restarts):
-                u0 = self.rng.uniform(0.0, 1.0, size=dim)
+            starts = [self.rng.uniform(0.0, 1.0, size=dim) for _ in range(n_restarts)]
+            # L-BFGS-B's stopping rules are absolute: without scaling it stops at its start
+            # points when EI per cost is small, and the more so the larger the cost unit.
+            scale = max(
+                max(-neg_acquisition(u0) for u0 in starts), np.finfo(float).tiny
+            )
+            for u0 in starts:
                 result = minimize(
-                    neg_acquisition, x0=u0, bounds=unit_bounds, method="L-BFGS-B"
+                    lambda u: neg_acquisition(u) / scale,
+                    x0=u0,
+                    bounds=unit_bounds,
+                    method="L-BFGS-B",
                 )
-                if result.fun < min_val:
-                    min_val = result.fun
+                if result.fun * scale < min_val:
+                    min_val = result.fun * scale
                     min_x = self._from_unit(result.x)
                     u_best = result.x
 

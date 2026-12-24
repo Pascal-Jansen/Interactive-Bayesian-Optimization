@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace BayesianOptimization.Integration
@@ -217,6 +218,10 @@ namespace BayesianOptimization.Integration
             string cleaned = builder.ToString().Trim().Trim('.');
             if (string.IsNullOrWhiteSpace(cleaned) || cleaned == "." || cleaned == "..")
                 return "-1";
+
+            // Windows cannot create folders with these names (nor "CON.1"). bo_protocol.py renames them alike.
+            if (Regex.IsMatch(cleaned, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\s*(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                return "_" + cleaned;
 
             return cleaned;
         }

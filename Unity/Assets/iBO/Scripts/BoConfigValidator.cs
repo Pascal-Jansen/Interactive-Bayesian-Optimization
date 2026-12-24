@@ -212,6 +212,25 @@ namespace BayesianOptimization.Scripts
                 }
             }
 
+            if (manager.optimizerBackend == BoForUnityManager.OptimizerBackend.CABOP &&
+                manager.cabopObjectiveMode == BoForUnityManager.CabopObjectiveMode.MultiObjectiveScalarized)
+            {
+                foreach (ObjectiveEntry objective in manager.objectives)
+                {
+                    if (objective?.value != null && !(objective.value.cabopWeight > 0f))
+                        errors.Add($"The CABOP Weight of objective '{objective.key}' must be above 0 (got {Format(objective.value.cabopWeight)}).");
+                }
+            }
+
+            if (manager.optimizerBackend == BoForUnityManager.OptimizerBackend.CABOP &&
+                manager.cabopEnableCostBudget && !(manager.cabopMaxCumulativeCost > 0f))
+            {
+                errors.Add(
+                    $"CABOP Enable Cost Budget needs a CABOP Max Cumulative Cost above 0 (got {Format(manager.cabopMaxCumulativeCost)}); " +
+                    "set the limit or switch the budget off."
+                );
+            }
+
             if (manager.optimizerBackend != BoForUnityManager.OptimizerBackend.CABOP)
             {
                 if (manager.numRestarts < 1)

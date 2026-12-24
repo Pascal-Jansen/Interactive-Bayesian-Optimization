@@ -14,6 +14,8 @@ snapping moved it (it was otherwise entered twice); the cost model measures dist
 space -- the reuse tolerance is a fraction of each parameter's range and the soft-cost kernel
 bandwidth (sigma = 0.05) likewise, where both were in raw parameter units, so a parameter's
 units decided whether designs counted as the same prototype (identical for [0, 1] parameters);
+the acquisition is scaled for the search (it stopped at its random start points when the values
+were small, so the cost unit changed the designs and the best design was often missed);
 and the reported expected cost of a proposal is computed at the proposal in original units (it
 was passed unit-space coordinates). utils/ is unchanged.
 """

@@ -16,6 +16,7 @@ import itertools
 import json
 import os
 import pathlib
+import socket
 import sys
 import tempfile
 import types
@@ -192,6 +193,28 @@ class ObjectivesWaitTests(_ProtocolTestCase):
             self.p.reset_receive_state()
             with self.assertRaisesRegex(RuntimeError, "non-dict 'values'"):
                 self.p.recv_objectives_blocking(FakeConn([json_line(msg)]))
+
+    def test_a_boolean_is_not_an_objective_value(self):
+        with self.assertRaisesRegex(ValueError, "'o0' must be numeric, got True"):
+            self.p.recv_objectives_blocking(FakeConn([json_line({"type": "objectives", "values": {"o0": True}})]))
+
+    def test_a_second_answer_to_one_design_is_refused(self):
+        def send_two(second_answer):
+            self.p.reset_receive_state()
+            backend, client = socket.socketpair()
+            with backend, client:
+                self.p.send_json_line(backend, {"type": "parameters", "values": {"p0": 0.1}, "iteration": 1})
+                client.sendall(json_line({"type": "objectives", "values": {"o0": 1.0}}))
+                self.assertEqual(self.p.recv_objectives_blocking(backend), {"o0": 1.0})
+                client.sendall(second_answer)
+                self.p.send_json_line(backend, {"type": "coverage", "value": 1.0})
+                self.p.send_json_line(backend, {"type": "parameters", "values": {"p0": 0.2}, "iteration": 2})
+                return self.p.recv_json_message(backend)
+
+        with self.assertRaisesRegex(RuntimeError, "objectives twice for one design"):
+            send_two(json_line({"type": "objectives", "values": {"o0": 1.0}}))
+        # Other early messages stay readable.
+        self.assertEqual(send_two(json_line({"type": "stop"})), {"type": "stop"})
 
     def test_closed_connection_returns_none(self):
         self.assertIsNone(self.p.recv_objectives_blocking(FakeConn([])))
@@ -474,6 +497,29 @@ class InitHelperTests(_ProtocolTestCase):
         out.truncate(0)
         self.assertEqual(self.p.parse_user_ids({}), ("-1", "-1", "-1", "-1", "-1"))
         self.assertEqual(out.getvalue(), "")
+
+    def test_folder_names_windows_cannot_create_are_changed(self):
+        for name, folder in (("CON", "_CON"), ("aux", "_aux"), ("nul.1", "_nul.1"), ("COM1", "_COM1"),
+                             ("control", "control"), ("COM10", "COM10"), ("CON_A", "CON_A"), ("P\u0080", "P_")):
+            self.assertEqual(self.p.normalize_log_folder_token(name), folder)
+
+    def test_keys_are_checked_at_init(self):
+        def parse(parameters=("p0", "p1"), objectives=("o0",), n=2):
+            return self.p.parse_keys({"parameters": [{"key": k} for k in parameters],
+                                      "objectives": [{"key": k} for k in objectives]}, n, 1, ("Phase", "IsBest"))
+
+        self.assertEqual(parse()[2:], (["p0", "p1"], ["o0"]))
+        for arguments, message in (
+            ({"parameters": ("p0", " ")}, "Every parameter needs a non-empty text key"),
+            ({"parameters": ("p0", None)}, "Every parameter needs a non-empty text key"),
+            ({"objectives": (7,)}, "Every objective needs a non-empty text key"),
+            ({"parameters": ("p0", "p0")}, "Duplicate parameter keys"),
+            ({"n": 3}, r"lists 2 parameter\(s\), but nParameters is 3"),
+            ({"objectives": ("p0",)}, "must be distinct"),
+            ({"objectives": ("IsBest",)}, "collide with log columns"),
+        ):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(ValueError, message):
+                parse(**arguments)
 
     def test_config_getters(self):
         cfg = {"i": "3", "f": "0.5", "b": "TRUE", "s": " RBF ", "n": None}

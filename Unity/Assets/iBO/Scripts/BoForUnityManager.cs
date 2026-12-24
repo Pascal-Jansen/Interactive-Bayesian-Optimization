@@ -266,6 +266,10 @@ namespace BayesianOptimization
         // later change by code is noticed and resolved again.
         private string _resolvedFolderUserId;
         private string _resolvedFolderConditionId;
+        // The IDs Python logs this session under (sent with the init message).
+        private string _sessionUserId;
+        private string _sessionConditionId;
+        private string _sessionGroupId;
         // Configuration as this manager was created (before folder resolution rewrote userId and before code
         // reconfigured it); a discarded duplicate from a reloaded scene is compared against it.
         private bool _configurationCaptured;
@@ -686,6 +690,12 @@ namespace BayesianOptimization
                 TerminateWithError(GetSceneNotReloadableMessage(SceneManager.GetActiveScene()));
                 return;
             }
+
+            // The init message sends the settings as they are now; count and log this session accordingly.
+            totalIterations = GetConfiguredTotalIterations();
+            _sessionUserId = userId;
+            _sessionConditionId = conditionId;
+            _sessionGroupId = groupId;
 
             socketNetwork.InitSocket();
         }
@@ -1209,6 +1219,18 @@ namespace BayesianOptimization
             return result;
         }
 
+        // A scene script that assigns the plain user ID again after every scene reload undoes the folder suffix
+        // (P07_1 -> P07): the final design would be read from, and logged to, an earlier session of that user.
+        private void RestoreSessionIds()
+        {
+            if (_sessionUserId == null)
+                return;
+
+            userId = _resolvedFolderUserId = _sessionUserId;
+            conditionId = _resolvedFolderConditionId = _sessionConditionId;
+            groupId = _sessionGroupId;
+        }
+
         private bool TryPrepareFinalDesignRound(out string error)
         {
             FinalDesignLogIteration = -1;
@@ -1216,6 +1238,7 @@ namespace BayesianOptimization
             _finalDesignRoundInProgress = false;
             _finalDesignRoundLogged = false;
             _finalDesignObservationCsvPath = null;
+            RestoreSessionIds();
 
             var effectiveParameters = BuildEffectiveParameterEntries(parameters, "final-design selection");
             var effectiveObjectives = BuildEffectiveObjectiveEntries(objectives, "final-design selection");

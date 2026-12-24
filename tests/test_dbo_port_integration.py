@@ -155,6 +155,26 @@ class DboPortIntegrationTests(unittest.TestCase):
             self.torch.testing.assert_close(actual, states[selected][name])
         self.assertAlmostEqual(self.model_module._total_log_likelihood(model), max(scores))
 
+    def test_a_fit_that_cannot_be_scored_loses_instead_of_ending_the_study(self):
+        # Repeated designs can collapse the lengthscale of one start; its covariance cannot be factored then.
+        X, Y = self.data()
+        for unscorable in (1, 3):
+            with self.subTest(unscorable=unscorable):
+                model = self.model_module.build_model(X, Y)
+                initial = self.model_module._state(model)
+                scores = iter([RuntimeError("not positive-definite")] * unscorable + [-1.0, -2.0])
+                with mock.patch.object(self.model_module, "fit_gpytorch_mll", lambda mll: mll), \
+                     mock.patch.object(self.model_module, "_total_log_likelihood", side_effect=scores):
+                    self.model_module.fit_model(model, lengthscale_starts=(1.0, 0.5, 0.25))
+                factor = 0.5 if unscorable == 1 else 1.0
+                for name, value in model.state_dict().items():
+                    if "lengthscale" not in name:
+                        self.torch.testing.assert_close(value, initial[name])
+                spatial = self.model_module._spatial_kernel(model)
+                actual = spatial.lengthscale.detach().clone()
+                model.load_state_dict(initial)
+                self.torch.testing.assert_close(actual, spatial.lengthscale.detach() * factor)
+
     def test_failed_fit_restores_mutable_state_and_retries_with_raised_noise_floor(self):
         X, Y = self.data()
         model = self.model_module.build_model(X, Y)

@@ -24,6 +24,7 @@ import io
 import json
 import math
 import os
+import select
 import socket
 import time
 import uuid
@@ -61,6 +62,8 @@ class StopRequested(Exception):
 
 
 def send_json_line(conn, obj):
+    if isinstance(obj, dict) and obj.get("type") == "parameters":
+        _refuse_early_objectives(conn)
     line = json.dumps(obj, ensure_ascii=False) + "\n"
     try:
         conn.sendall(line.encode("utf-8"))
@@ -284,6 +287,23 @@ def recv_json_message(conn, awaiting_objectives=False):
         _RECEIVE_BUFFER.feed(chunk)
 
 
+def _refuse_early_objectives(conn):
+    """Objectives that arrive before their design was sent answer the previous design a second
+    time; taking them for the next one would shift every later row of the log."""
+    while isinstance(conn, socket.SocketType) and select.select([conn], [], [], 0)[0]:
+        chunk = conn.recv(RECV_CHUNK_BYTES)
+        if not chunk:
+            break  # closed: the next receive reports it
+        _RECEIVE_BUFFER.feed(chunk)
+    for line in _RECEIVE_BUFFER.lines:
+        try:
+            msg = json.loads(_decode(line))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(msg, dict) and msg.get("type") == "objectives":
+            raise RuntimeError("Received objectives twice for one design. Send them exactly once per design.")
+
+
 def ndjson_reader(conn):
     while True:
         msg = recv_json_message(conn)
@@ -312,6 +332,9 @@ def recv_objectives_blocking(conn):
         values = msg.get("values")
         if not isinstance(values, dict):
             raise RuntimeError("Received malformed 'objectives' message: missing or non-dict 'values'.")
+        for name, value in values.items():
+            if isinstance(value, bool):  # float() would read it as 0 or 1
+                raise ValueError(f"Objective '{name}' must be numeric, got {value!r}")
         return values
 
 # -------------------- init message parsing --------------------
@@ -406,18 +429,25 @@ def normalize_user_token(value, default="-1"):
     return token if token else default
 
 
+# Windows cannot create folders with these names (nor "CON.1"). LogDataFolderUtility.cs renames them alike.
+WINDOWS_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL",
+                        *(f"{port}{i}" for port in ("COM", "LPT") for i in range(1, 10))}
+
+
 def normalize_log_folder_token(value, default="-1"):
     token = normalize_user_token(value, default=default)
     invalid_chars = set('/\\:*?"<>|')
     cleaned_chars = []
     for ch in token:
-        if ch in invalid_chars or ord(ch) < 32:
+        if ch in invalid_chars or ord(ch) < 32 or 127 <= ord(ch) < 160:  # control characters
             cleaned_chars.append("_")
         else:
             cleaned_chars.append(ch)
     cleaned = "".join(cleaned_chars).strip().strip(".")
     if cleaned in ("", ".", ".."):
         return default
+    if cleaned.split(".")[0].strip().upper() in WINDOWS_DEVICE_NAMES:
+        return "_" + cleaned
     return cleaned
 
 
@@ -448,6 +478,35 @@ def parse_user_ids(init_msg):
 # -------------------- init validation --------------------
 # Checked at init, before the sampling phase: the same settings otherwise fail only at the
 # first model fit or acquisition, after the participant has completed the sampling phase.
+def parse_keys(init_msg, n_parameters, n_objectives, log_columns):
+    """The init message's parameters and objectives with their validated keys.
+
+    Returns (parameters, objectives, parameter_names, objective_names). ``log_columns`` are the
+    fixed columns of ObservationsPerEvaluation.csv: keys become columns next to them, and a
+    duplicated column would break the log only after the sampling phase.
+    """
+    parameters = init_msg.get("parameters", []) or []
+    objectives = init_msg.get("objectives", []) or []
+    parameter_names = [p.get("key") for p in parameters]
+    objective_names = [o.get("key") for o in objectives]
+    for kind, names, field, expected in (("parameter", parameter_names, "nParameters", n_parameters),
+                                         ("objective", objective_names, "nObjectives", n_objectives)):
+        invalid = [name for name in names if not isinstance(name, str) or not name.strip()]
+        if invalid:
+            raise ValueError(f"Every {kind} needs a non-empty text key, got {invalid}.")
+        if len(set(names)) != len(names):
+            raise ValueError(f"Duplicate {kind} keys in init message.")
+        if len(names) != expected:
+            raise ValueError(f"The init message lists {len(names)} {kind}(s), but {field} is {expected}.")
+    overlap = sorted(set(parameter_names).intersection(objective_names))
+    if overlap:
+        raise ValueError(f"Parameter and objective keys must be distinct. Overlap: {overlap}")
+    reserved = sorted(set(parameter_names + objective_names).intersection(log_columns))
+    if reserved:
+        raise ValueError(f"Parameter/objective keys collide with log columns: {reserved}. Rename them.")
+    return parameters, objectives, parameter_names, objective_names
+
+
 def validate_parameter_bounds(names, bounds, backend):
     """Every parameter needs finite bounds with low < high (``bounds`` items start lo, hi)."""
     for name, info in zip(names, bounds):

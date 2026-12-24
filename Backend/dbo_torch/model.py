@@ -341,12 +341,14 @@ def fit_model(
         model.load_state_dict(initial)
         spatial.lengthscale = lengthscale * factor
         _fit_once(model, max_attempts, noise_growth, alpha_jitter)
-        value = _total_log_likelihood(model)
+        try:
+            value = _total_log_likelihood(model)
+        except Exception:  # noqa: BLE001 - e.g. repeated designs: the covariance of this fit cannot be factored
+            continue
         if value > best_value:
             best_value, best_state = value, _state(model)
 
-    if best_state is not None:
-        model.load_state_dict(best_state)
+    model.load_state_dict(initial if best_state is None else best_state)
     return model
 
 

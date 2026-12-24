@@ -312,6 +312,19 @@ class EmbeddingResolutionTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             np.testing.assert_allclose(emb2, emb)
 
+    def test_an_unusable_embedding_cache_does_not_stop_the_study(self):
+        self.cs.IMAGE_EMBEDDING_BACKEND = lambda paths, m, p: np.array([[1.0, 2.0] for _ in paths])
+        with tempfile.TemporaryDirectory() as tmp:
+            img = pathlib.Path(tmp) / "a.png"
+            img.write_bytes(b"x")
+            cache = pathlib.Path(tmp) / "cache"
+            self.cs.compute_image_embeddings([str(img)], cache_dir=str(cache))
+            for file in cache.glob("*.npy"):
+                file.write_bytes(b"")  # the disk was full while it was written
+            np.testing.assert_allclose(self.cs.compute_image_embeddings([str(img)], cache_dir=str(cache)), [[1.0, 2.0]])
+            # A folder that cannot be created (here: its parent is a file).
+            np.testing.assert_allclose(self.cs.compute_image_embeddings([str(img)], cache_dir=str(img / "c")), [[1.0, 2.0]])
+
     def test_compute_image_embeddings_rejects_bad_backend_shape(self):
         self.cs.IMAGE_EMBEDDING_BACKEND = lambda paths, m, p: np.zeros((1, 2, 3))
         with tempfile.TemporaryDirectory() as tmp:
@@ -325,6 +338,10 @@ class WarmStartContextColumnTests(unittest.TestCase):
     def setUp(self):
         self.cs = load_context_support()
         self.setup = self.cs.parse_context_config(make_init_msg())
+
+    def test_context_column_name_is_case_insensitive(self):
+        df = pd.DataFrame({" context": ["user_B", "user_A"], "p0": [1, 2]})
+        self.assertEqual(self.cs.context_indices_from_dataframe(df, self.setup, 2).tolist(), [1, 0])
 
     def test_maps_context_column_case_insensitively(self):
         df = pd.DataFrame({"Context": ["user_A", "USER_B", "user_a"], "p0": [1, 2, 3]})

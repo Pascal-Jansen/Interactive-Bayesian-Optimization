@@ -77,7 +77,7 @@ Warm start requires parameter and objective CSV paths. Select the objective form
 
 ## Data and reproducibility
 
-The backend writes semicolon separated CSV files under `<log root>/<user>/<condition>/run`, with numbered folders for subsequent runs. Observation Iteration identifies the exact design delivered to Unreal. Record that value with any additional application telemetry. Preserve study settings, backend selection, dependency versions, and seed with each experiment. Participant identifiers should be pseudonymous. The connection and CSV files remain local.
+The backend writes semicolon separated CSV files under `<log root>/<user>/<condition>/run` (CABOP: `<condition>/CABOP/single/run` or `<condition>/CABOP/multi/run`), with numbered folders for subsequent runs. Observation Iteration identifies the exact design delivered to Unreal. Record that value with any additional application telemetry. Preserve study settings, backend selection, dependency versions, and seed with each experiment. Participant identifiers should be pseudonymous. The connection and CSV files remain local.
 
 The backend source and vendored licenses are included in Backend. The root MIT license covers the original project and plugin additions. CABOP retains its MIT notice. The DynamicBO implementation retains its BSD 3 Clause notice and provenance document. Installed Python packages retain their own licenses. Commercial redistribution requires retaining applicable notices.
 
@@ -85,7 +85,7 @@ The backend source and vendored licenses are included in Backend. The root MIT l
 
 The common repository maintains numerical source in `Backend/`. Run `python tools/sync_backends.py` to generate both engine copies. `python Unreal/tools/refresh_backend.py` remains a compatibility command for the Unreal copy. Synchronization includes source, licenses, example data, and requirements. Stale managed files are removed after containment checks. Canonical text hashes keep Windows and Linux manifests consistent.
 
-Check source drift with `python Unreal/tools/refresh_backend.py --check`. Run portable checks with `python -m unittest discover -s Unreal/tests -v`. Set `BO_RUN_INTEGRATION_TESTS=1` to run actual BO and MOBO studies through the launcher. These tests use the fixed optimizer port and require it to be available. Standalone copies use `python -m unittest discover -s tests -v` from their distribution directory.
+Check source drift with `python Unreal/tools/refresh_backend.py --check`. Run portable checks with `python -m unittest discover -s Unreal/tests -v`. Set `BO_RUN_INTEGRATION_TESTS=1` to run actual BO and MOBO studies through the launcher. These tests pick a free port. Standalone copies use `python -m unittest discover -s tests -v` from their distribution directory.
 
 Build the plugin with Unreal's `RunUAT BuildPlugin` command for the target platform. Run `Automation RunTests BayesianOptimization` in Unreal's automation console to execute native protocol validation. The source compiled with Unreal Engine 5.8 on Windows for Editor Development, Win64 Development, and Win64 Shipping. Native protocol automation passed with zero warnings and zero errors. The portable tests passed, including actual BO and MOBO runs with three evaluations each.
 

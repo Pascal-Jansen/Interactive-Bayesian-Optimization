@@ -38,8 +38,11 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
   `config={...}` passes further settings (backend options, warm start) and `extra={...}` further init fields
   (`context`, `cabopGroupCosts`), as listed in the protocol.
 - `run_study(study, evaluate, port=...)` runs the whole loop with a function.
-- The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`), in the same format
-  as the Unity integration.
+- The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`; CABOP adds
+  `CABOP/single/` or `CABOP/multi/` before `run/`), in the same format as the Unity integration.
+- `client.report()` raises a `ValueError` for a missing or misspelt objective and for a value outside its range, and
+  sends nothing: correct the values and report again.
+- `client.stop("reason")` ends a study early; leaving the `with` blocks lets the server save its logs first.
 - `launch_server` looks for the backend in `IBO_BACKEND_DIR`, then in the repository the package lives in, then in
   `./Backend`; pass `backend_dir=` to use another copy.
 

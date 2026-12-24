@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Globalization;
+using UnityEngine;
 
 namespace QuestionnaireToolkit.Scripts
 {
@@ -33,6 +35,24 @@ namespace QuestionnaireToolkit.Scripts
         public static string RenameValue(string optionName, int value)
         {
             return Compose(value.ToString(CultureInfo.InvariantCulture), GetText(optionName));
+        }
+
+        /// <summary>
+        /// Numbers the options 1..n in their new order. Options with values of their own (e.g. 0..6) keep them.
+        /// </summary>
+        public static void RenumberAfterReorder(IReadOnlyList<GameObject> options)
+        {
+            var values = new HashSet<string>();
+            foreach (var option in options)
+                values.Add(GetValue(option.name));
+            for (var i = 1; i <= options.Count; i++)
+            {
+                if (!values.Contains(i.ToString(CultureInfo.InvariantCulture)))
+                    return;
+            }
+
+            for (var i = 0; i < options.Count; i++)
+                options[i].name = RenameValue(options[i].name, i + 1);
         }
     }
 }

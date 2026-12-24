@@ -54,7 +54,8 @@ namespace QuestionnaireToolkit.Scripts
                     _questionnaireManager.BuildHeaderItems();
             
                     _questionPageManager = transform.parent.parent.parent.parent.GetComponent<QTQuestionPageManager>();
-                    if (_questionPageManager.automaticFill)
+                    // Start also runs whenever the scene is opened in the editor: only a new item without options is filled.
+                    if (_questionPageManager.automaticFill && options.Count == 0)
                     {
                         // if automatic fill is enabled in the page manager, then 5 options will be added by default.
                         for (var i = 0; i < 5; i++)
@@ -77,8 +78,6 @@ namespace QuestionnaireToolkit.Scripts
             {
                 // ignored
             }
-
-            HidePriorRatingHint();
         }
 
         private void OnValidate()
@@ -204,10 +203,7 @@ namespace QuestionnaireToolkit.Scripts
             if (listCount == options.Count)
             {
                 options[sel].transform.SetSiblingIndex(sel);
-                for(var i  = 0; i < options.Count; i++)
-                {
-                    options[i].name = QTOptionNameUtility.RenameValue(options[i].name, i + 1);
-                }
+                QTOptionNameUtility.RenumberAfterReorder(options);
             }
         }
 
@@ -338,9 +334,12 @@ namespace QuestionnaireToolkit.Scripts
         {
             EditorApplication.delayCall += () =>
             {
+                if (this == null) return; // deleted, or its scene was closed, in the meantime
+
                 var parentWidth = GetComponent<RectTransform>().sizeDelta.x;
                 foreach (var option in options)
                 {
+                    if (option == null) continue;
                     option.GetComponent<LayoutElement>().minWidth = parentWidth / options.Count;
                 }
             };

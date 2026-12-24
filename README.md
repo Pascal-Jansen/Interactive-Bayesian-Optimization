@@ -186,7 +186,7 @@ shows which one fits your study.
 - **Warm start:** continue from earlier data, such as a pilot study or a previous session, given as CSV files of
   parameters and objectives.
 - **Stopping early:** a front end can stop a study at any time, and every completed evaluation stays logged. Unity can
-  also stop when a participant gives a perfect rating.
+  also stop after two perfect ratings in a row.
 - **Several studies at once:** each study runs in its own backend process on its own port.
 - **Reproducibility:** a fixed random seed; BO and MOBO runs also record the model library, package versions and seed.
 - **Unity study flow:** the next design starts with a button, from your own code or automatically after a delay. An
@@ -273,7 +273,7 @@ shown [above](#one-optimizer-any-front-end) ([protocol](protocol/README.md)).
 ## Data and logs
 
 Every run writes semicolon-separated CSV files (observations, Pareto flags or best value, hypervolume, timings) to
-`<log root>/<user ID>/<condition ID>/run/`
+`<log root>/<user ID>/<condition ID>/run/` (CABOP: `.../CABOP/single/run/` or `.../CABOP/multi/run/`)
 ([manual 8.12](docs/unity-manual.md#812-output-files-and-metrics)). Everything stays on the local machine; use
 pseudonymous participant IDs.
 

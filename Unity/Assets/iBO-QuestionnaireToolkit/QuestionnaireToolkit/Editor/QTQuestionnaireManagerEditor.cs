@@ -172,13 +172,13 @@ namespace QuestionnaireToolkit.Editor
             //EditorGUILayout.LabelField("QuestionnaireToolkit Editor", EditorStyles.centeredGreyMiniLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Start With Scene",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            startWithScene.boolValue = EditorGUILayout.Toggle( startWithScene.boolValue);
+            QTEditorFields.Toggle(startWithScene);
             GUILayout.EndHorizontal();
             if (manager._qtManager != null)
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Override Manager Display Settings",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                overrideManagerSettings.boolValue = EditorGUILayout.Toggle( overrideManagerSettings.boolValue);
+                QTEditorFields.Toggle(overrideManagerSettings);
                 GUILayout.EndHorizontal();
             }
 
@@ -195,30 +195,30 @@ namespace QuestionnaireToolkit.Editor
             EditorGUILayout.PropertyField(orientation);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Dynamic Page Height",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            dynamicHeight.boolValue = EditorGUILayout.Toggle( dynamicHeight.boolValue);
+            QTEditorFields.Toggle(dynamicHeight);
             GUILayout.EndHorizontal();
             if (!dynamicHeight.boolValue)
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Page Height",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                pageHeight.floatValue = EditorGUILayout.FloatField( pageHeight.floatValue);
+                QTEditorFields.FloatField(pageHeight);
                 GUILayout.EndHorizontal();
             }
             if (manager.displayMode == QTQuestionnaireManager.DisplayMode.VR)
             {
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Use Custom Transform",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                useCustomTransform.boolValue = EditorGUILayout.Toggle( useCustomTransform.boolValue);
+                QTEditorFields.Toggle(useCustomTransform);
                 GUILayout.EndHorizontal();
                 if (!useCustomTransform.boolValue)
                 {
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Distance To Camera",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                    distanceToCamera.floatValue = EditorGUILayout.FloatField( distanceToCamera.floatValue );
+                    QTEditorFields.FloatField(distanceToCamera);
                     GUILayout.EndHorizontal();
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("Page Scale Factor",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                    pageScaleFactor.floatValue = EditorGUILayout.FloatField( pageScaleFactor.floatValue );
+                    QTEditorFields.FloatField(pageScaleFactor);
                     GUILayout.EndHorizontal();
                 }
             }
@@ -238,20 +238,20 @@ namespace QuestionnaireToolkit.Editor
             /*
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Top Panel",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showTopPanel.boolValue = EditorGUILayout.Toggle( showTopPanel.boolValue);
+            QTEditorFields.Toggle(showTopPanel);
             GUILayout.EndHorizontal();
             */
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Bottom Panel",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showBottomPanel.boolValue = EditorGUILayout.Toggle( showBottomPanel.boolValue);
+            QTEditorFields.Toggle(showBottomPanel);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Page Number",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showPageNumber.boolValue = EditorGUILayout.Toggle( showPageNumber.boolValue);
+            QTEditorFields.Toggle(showPageNumber);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             GUILayout.Label("Show Prev Button",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            showPrevButton.boolValue = EditorGUILayout.Toggle( showPrevButton.boolValue);
+            QTEditorFields.Toggle(showPrevButton);
             GUILayout.EndHorizontal();
             }
             
@@ -285,7 +285,7 @@ namespace QuestionnaireToolkit.Editor
             GUILayout.Label("Results File Settings", EditorStyles.boldLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Generate Results File",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            generateResultsFile.boolValue = EditorGUILayout.Toggle( generateResultsFile.boolValue);
+            QTEditorFields.Toggle(generateResultsFile);
             GUILayout.EndHorizontal();
             if (generateResultsFile.boolValue)
             {
@@ -293,23 +293,23 @@ namespace QuestionnaireToolkit.Editor
                 //GUILayout.Label(Application.persistentDataPath);
                 GUILayout.BeginHorizontal();
                 EditorGUILayout.TextArea( Application.persistentDataPath );
-                resultsSavePath.stringValue = EditorGUILayout.TextArea( resultsSavePath.stringValue );
+                QTEditorFields.TextArea(resultsSavePath);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Results File Name",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                resultsFileName.stringValue = EditorGUILayout.TextField( resultsFileName.stringValue );
+                QTEditorFields.TextField(resultsFileName);
                 GUILayout.EndHorizontal();
                 //manager.resultsFileFormat = (QuestionnaireManager.FileFormat)EditorGUILayout.EnumPopup("File Format", manager.resultsFileFormat);
                 EditorGUILayout.PropertyField(fileFormat);
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("New File Each Start",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                newFileEachStart.boolValue = EditorGUILayout.Toggle( newFileEachStart.boolValue);
+                QTEditorFields.Toggle(newFileEachStart);
                 GUILayout.EndHorizontal();
                 
                 GUILayout.Label("Results Visualization", EditorStyles.boldLabel);
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Use Custom User Id",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                useCustomUserid.boolValue = EditorGUILayout.Toggle( useCustomUserid.boolValue);
+                QTEditorFields.Toggle(useCustomUserid);
                 GUILayout.EndHorizontal();
                 if (useCustomUserid.boolValue)
                 {
@@ -317,20 +317,20 @@ namespace QuestionnaireToolkit.Editor
                                                "\n If needed, set the public variable via code instead.", noteStyle);
                     GUILayout.BeginHorizontal();
                     GUILayout.Label("User Id",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                    userId.stringValue = EditorGUILayout.TextField( userId.stringValue );
+                    QTEditorFields.TextField(userId);
                     GUILayout.EndHorizontal();
                 }
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Runs Per User",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                runsPerUser.intValue = EditorGUILayout.IntField( runsPerUser.intValue );
+                QTEditorFields.IntField(runsPerUser);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Generate Start Timestamp",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                generateStartTimestamp.boolValue = EditorGUILayout.Toggle( generateStartTimestamp.boolValue);
+                QTEditorFields.Toggle(generateStartTimestamp);
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
                 GUILayout.Label("Generate Finish Timestamp",  GUILayout.Width(EditorGUIUtility.labelWidth));
-                generateFinishTimestamp.boolValue = EditorGUILayout.Toggle( generateFinishTimestamp.boolValue);
+                QTEditorFields.Toggle(generateFinishTimestamp);
                 GUILayout.EndHorizontal();
 
                 additionalCsvItems.DoLayoutList();
@@ -338,7 +338,7 @@ namespace QuestionnaireToolkit.Editor
             
             GUILayout.BeginHorizontal();
             GUILayout.Label("Overwrite Results Header Items",  GUILayout.Width(EditorGUIUtility.labelWidth));
-            overwriteResultsHeaderItems.boolValue = EditorGUILayout.Toggle( overwriteResultsHeaderItems.boolValue);
+            QTEditorFields.Toggle(overwriteResultsHeaderItems);
             GUILayout.EndHorizontal();
             if (overwriteResultsHeaderItems.boolValue)
             {

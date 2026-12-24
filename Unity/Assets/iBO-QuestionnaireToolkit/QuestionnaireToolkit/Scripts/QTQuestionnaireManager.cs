@@ -297,6 +297,10 @@ namespace QuestionnaireToolkit.Scripts
             return true;
         }
 
+        // The response_id of the run that starts now: later runs of a participant (runsPerUser > 1) keep the first one's.
+        private int UpcomingResponseId =>
+            runsPerUser > 1 && currentRun > 0 && currentRun < runsPerUser ? currentResponseId : currentResponseId + 1;
+
         private bool HasMetaDataAsset()
         {
             return qtMetaData != null;
@@ -449,7 +453,7 @@ namespace QuestionnaireToolkit.Scripts
 
                     if (newFileEachStart)
                     {
-                        userPath += "_" + (currentResponseId + 1);
+                        userPath += "_" + UpcomingResponseId;
                     }
                     userPath += "." + resultsFileFormat;
 
@@ -506,7 +510,7 @@ namespace QuestionnaireToolkit.Scripts
                             writer.WriteLine(string.Join(",", headerCells.Select(EscapeCsvCell)));
                         }
                     }
-                    Debug.Log("Questionnaire: " + resultsFileName + (newFileEachStart ? "_" + (currentResponseId + 1) : "") + 
+                    Debug.Log("Questionnaire: " + resultsFileName + (newFileEachStart ? "_" + UpcomingResponseId : "") + 
                               (runsPerUser > 1 ? " run: " + (currentRun + 1) : "") + " started!");
                     startedTimestamp = FormatUtcTimestamp(DateTime.UtcNow);
                 }
@@ -626,6 +630,8 @@ namespace QuestionnaireToolkit.Scripts
 
             EditorApplication.delayCall += () =>
             {
+                if (this == null) return; // deleted, or its scene was closed, in the meantime
+
                 try
                 {
                     if (!overrideManagerSettings)
@@ -948,11 +954,6 @@ namespace QuestionnaireToolkit.Scripts
                         var qType = qItems[j]["qType"].Value;
                         var question = qItems[j]["question"].Value;
                         var headerName = qItems[j]["header_name"].Value;
-                        if (headerName.Contains('_'))
-                        {
-                            Debug.LogError("'_' is not supported in header name!");
-                            break;
-                        }
                         var mandatory = qItems[j]["mandatory"].AsBool;
                         var options = qItems[j]["options"].AsArray;
                         switch (qType)
@@ -1083,10 +1084,10 @@ namespace QuestionnaireToolkit.Scripts
         private void WriteJson(string savePath)
         {
             var jsonString = "{\"questionnaire_id\":\"" + transform.GetSiblingIndex() + "\","  
-                             + "\"page_background_color\":[\"" + pageBackgroundColor.r +"\",\""+ pageBackgroundColor.g +"\",\""+ pageBackgroundColor.b +"\",\""+ pageBackgroundColor.a + "\"]," 
-                             + "\"page_panel_color\":[\"" + pageBottomColor.r +"\",\""+ pageBottomColor.g +"\",\""+ pageBottomColor.b +"\",\""+ pageBottomColor.a + "\"],"
-                             + "\"highlight_color\":[\"" + highlightColor.r +"\",\""+ highlightColor.g +"\",\""+ highlightColor.b +"\",\""+ highlightColor.a + "\"],"
-                             + "\"background_transparency\":\"" + sliderValue + "\","
+                             + "\"page_background_color\":[\"" + JsonNumber(pageBackgroundColor.r) + "\",\"" + JsonNumber(pageBackgroundColor.g) + "\",\"" + JsonNumber(pageBackgroundColor.b) + "\",\"" + JsonNumber(pageBackgroundColor.a) + "\"]," 
+                             + "\"page_panel_color\":[\"" + JsonNumber(pageBottomColor.r) + "\",\"" + JsonNumber(pageBottomColor.g) + "\",\"" + JsonNumber(pageBottomColor.b) + "\",\"" + JsonNumber(pageBottomColor.a) + "\"],"
+                             + "\"highlight_color\":[\"" + JsonNumber(highlightColor.r) + "\",\"" + JsonNumber(highlightColor.g) + "\",\"" + JsonNumber(highlightColor.b) + "\",\"" + JsonNumber(highlightColor.a) + "\"],"
+                             + "\"background_transparency\":\"" + JsonNumber(sliderValue) + "\","
                              + "\"show_bottom_panel\":\"" + showBottomPanel + "\","
                              + "\"show_page_number\":\"" + showPageNumber + "\","
                              + "\"show_prev_button\":\"" + showPrevButton + "\","
@@ -1094,6 +1095,8 @@ namespace QuestionnaireToolkit.Scripts
             var pageCount = 1;
             foreach (var page in questionPages) 
             {
+                if (page == null) continue;
+
                 page.SetActive(true); // re-enable all pages otherwise the items cannot be found
                 var pageScript = page.GetComponent<QTQuestionPageManager>();
                 
@@ -1108,6 +1111,8 @@ namespace QuestionnaireToolkit.Scripts
                 var questionCount = 1;
                 foreach (var question in page.GetComponent<QTQuestionPageManager>().questionItems)
                 {
+                    if (question == null) continue;
+
                     jsonString += "{\"qId\":\"q" + questionCount + "\",";
                     questionCount++;
                     
@@ -1170,7 +1175,7 @@ namespace QuestionnaireToolkit.Scripts
                             jsonString = jsonString.Trim(',') + "]},";
                             break;
                         case "QTTextInput":
-                            jsonString += question.name.Contains("Short") ? "\"qType\":\"text_input_short\"," : "\"qType\":\"text_input_long\",";
+                            jsonString += QTOptionNameUtility.GetValue(question.name).Contains("Short") ? "\"qType\":\"text_input_short\"," : "\"qType\":\"text_input_long\",";
                             jsonString += "\"question\":" + JsonString(question.transform.GetChild(0).GetComponent<TextMeshProUGUI>().text) + ","
                                           + "\"header_name\":" + JsonString(GetQuestionHeaderName(question)) + ","
                                           + "\"mandatory\":\"" + question.GetComponent<QTTextInput>().answerRequired + "\","
@@ -1227,12 +1232,12 @@ namespace QuestionnaireToolkit.Scripts
                             jsonString += "\"qType\":\"text\","
                                           + "\"text_content\":" + JsonString(child.text) + ","
                                           + "\"font_style\":\"" + child.fontStyle + "\","
-                                          + "\"font_size\":\"" + child.fontSize + "\","
+                                          + "\"font_size\":\"" + JsonNumber(child.fontSize) + "\","
                                           + "\"auto_sizing\":\"" + child.enableAutoSizing + "\","
-                                          + "\"min_size\":\"" + child.fontSizeMin + "\","
-                                          + "\"max_size\":\"" + child.fontSizeMax + "\","
-                                          + "\"word_spacing\":\"" + child.wordSpacing + "\","
-                                          + "\"line_spacing\":\"" + child.lineSpacing + "\","
+                                          + "\"min_size\":\"" + JsonNumber(child.fontSizeMin) + "\","
+                                          + "\"max_size\":\"" + JsonNumber(child.fontSizeMax) + "\","
+                                          + "\"word_spacing\":\"" + JsonNumber(child.wordSpacing) + "\","
+                                          + "\"line_spacing\":\"" + JsonNumber(child.lineSpacing) + "\","
                                           + "\"color\":\"" + child.color + "\","
                                           + "\"alignment\":\"" + child.alignment + "\","
 #if UNITY_2023_2_OR_NEWER
@@ -1590,10 +1595,13 @@ namespace QuestionnaireToolkit.Scripts
         
             foreach (var page in questionPages)
             {
+                if (page == null) continue;
+
                 try
                 {
                     foreach (var question in page.GetComponent<QTQuestionPageManager>().questionItems)
                     {
+                        if (question == null) continue; // deleted in the hierarchy
                         if (question.CompareTag("QTText") || question.CompareTag("QTImage") || question.CompareTag("QTButton") || question.CompareTag("QTVideo")) continue;
 
                         if (question.CompareTag("QTCheckboxesGrid"))
@@ -2184,6 +2192,12 @@ namespace QuestionnaireToolkit.Scripts
             return "\"" + value.Replace("\"", "\"\"") + "\"";
         }
 
+        // ReadJson expects a decimal point, whatever the language of the computer that exported the file.
+        private static string JsonNumber(float value)
+        {
+            return value.ToString("R", CultureInfo.InvariantCulture);
+        }
+
         private static string JsonString(string value)
         {
             if (value == null)
@@ -2277,10 +2291,14 @@ namespace QuestionnaireToolkit.Scripts
             
             foreach (var page in questionPages)
             {
+                if (page == null) continue;
+
                 page.SetActive(true); // re-enable all pages otherwise the items cannot be found
                 
                 foreach (var question in page.GetComponent<QTQuestionPageManager>().questionItems)
                 {
+                    if (question == null) continue; // deleted in the hierarchy
+
                     if (question.CompareTag("QTText") || question.CompareTag("QTImage") ||
                         question.CompareTag("QTButton") || question.CompareTag("QTVideo"))
                     {
@@ -2393,7 +2411,8 @@ namespace QuestionnaireToolkit.Scripts
                             }
                             else
                             {
-                                currVal = dropdown.options[tmp].text;
+                                // the blank entry means that the question was not answered
+                                currVal = string.IsNullOrWhiteSpace(dropdown.options[tmp].text) ? "NULL" : dropdown.options[tmp].text;
                                 rowCells.Add(currVal);
                             }
                             AppendEmittedValue(emittedValues, emittedHeaders, currVal, questionHeader, boHeadersUsed);
@@ -2594,6 +2613,14 @@ namespace QuestionnaireToolkit.Scripts
                 try
                 {
                     SaveMetaData(currentResponseId, currentRun);
+#if UNITY_EDITOR
+                    if (HasMetaDataAsset())
+                    {
+                        // Otherwise the numbers start again after the editor was closed.
+                        EditorUtility.SetDirty(qtMetaData);
+                        AssetDatabase.SaveAssetIfDirty(qtMetaData);
+                    }
+#endif
                 }
                 catch (Exception ex)
                 {

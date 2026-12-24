@@ -69,7 +69,7 @@ from bo_protocol import (
     SOCKET_ACCEPT_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, StopRequested,
     accept_unity_connection, append_csv_rows, close_connection, configure_listener_socket,
     create_csv_file, flush_pending_logs, get_cfg_bool, get_cfg_float, get_cfg_int, get_cfg_str,
-    get_unique_folder, parse_obj_init, parse_param_init, parse_user_ids, read_semicolon_csv,
+    get_unique_folder, parse_keys, parse_obj_init, parse_param_init, parse_user_ids, read_semicolon_csv,
     receive_init_message, recv_objectives_blocking, send_json_line, validate_objective_bounds,
     validate_parameter_bounds, validate_raw_samples, write_csv_rows, write_data_to_csv,
 )
@@ -572,7 +572,7 @@ def main():
         SEED           = get_cfg_int(cfg, "seed", default=SEED)
         PROBLEM_DIM    = get_cfg_int(cfg, "nParameters", required=True)
         NUM_OBJS       = get_cfg_int(cfg, "nObjectives", required=True)
-        WARM_START     = bool(cfg.get("warmStart", False))
+        WARM_START     = get_cfg_bool(cfg, "warmStart", default=False)
         CSV_PATH_PARAMETERS = str(cfg.get("initialParametersDataPath") or "")
         CSV_PATH_OBJECTIVES = str(cfg.get("initialObjectivesDataPath") or "")
         WARM_START_OBJECTIVE_FORMAT = str(
@@ -654,29 +654,8 @@ def main():
 
         USER_ID, CONDITION_ID, GROUP_ID, USER_LOG_ID, CONDITION_LOG_ID = parse_user_ids(init_msg)
 
-        parameters = init_msg.get("parameters", []) or []
-        objectives = init_msg.get("objectives", []) or []
-
-        parameter_names = [p.get("key") for p in parameters]
-        objective_names = [o.get("key") for o in objectives]
-        if len(set(parameter_names)) != len(parameter_names):
-            raise ValueError("Duplicate parameter keys in init message.")
-        if len(set(objective_names)) != len(objective_names):
-            raise ValueError("Duplicate objective keys in init message.")
-        overlap = sorted(set(parameter_names).intersection(set(objective_names)))
-        if overlap:
-            raise ValueError(f"Parameter and objective keys must be distinct. Overlap: {overlap}")
-        # Keys become CSV columns next to the fixed ones; a key such as "Phase" would
-        # duplicate a column and make the observation log ambiguous.
-        reserved = sorted(set(parameter_names + objective_names).intersection(OBSERVATION_FIXED_COLUMNS))
-        if reserved:
-            raise ValueError(f"Parameter/objective keys collide with log columns: {reserved}. Rename them.")
-
-        if len(parameter_names) != PROBLEM_DIM:
-            raise ValueError(f"parameter_names len {len(parameter_names)} != nParameters {PROBLEM_DIM}")
-        if len(objective_names) != NUM_OBJS:
-            raise ValueError(f"objective_names len {len(objective_names)} != nObjectives {NUM_OBJS}")
-
+        parameters, objectives, parameter_names, objective_names = parse_keys(
+            init_msg, PROBLEM_DIM, NUM_OBJS, OBSERVATION_FIXED_COLUMNS)
         parameters_info = [parse_param_init(p.get("init")) for p in parameters]
         objectives_info = [parse_obj_init(o.get("init")) for o in objectives]
         # DynamicBO requires hi > lo on every axis; a frozen parameter has no search

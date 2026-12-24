@@ -191,6 +191,22 @@ class ClientTests(unittest.TestCase):
             self.assertIsNone(client.next_design())
         server.join()
 
+    def test_values_the_server_would_refuse_are_not_sent(self):
+        server = ScriptedServer(full_session([{"size": 1.0}]))
+        with IboClient(timeout=10, port=server.port) as client:
+            client.start(make_study())
+            client.next_design()
+            for values, message in [({"usability": 80}, r"missing \['time'\]"),
+                                    ({"usability": 80, "time": 1, "Time": 1}, r"unknown \['Time'\]"),
+                                    ({"usability": 101, "time": 1}, r"'usability' is 101, outside its range \[0, 100\]"),
+                                    ({"usability": 80, "time": -0.5}, r"'time' is -0.5, outside its range \[0, 10\]")]:
+                with self.subTest(values=values), self.assertRaisesRegex(ValueError, message):
+                    client.report(values)
+            client.report({"usability": 100, "time": 0})  # the trial is still open; the bounds themselves are valid
+            self.assertIsNone(client.next_design())
+        server.join()
+        self.assertEqual([m["values"] for m in server.received[1:]], [{"usability": 100.0, "time": 0.0}])
+
     def test_stop_is_sent(self):
         def script(send, receive):
             receive()

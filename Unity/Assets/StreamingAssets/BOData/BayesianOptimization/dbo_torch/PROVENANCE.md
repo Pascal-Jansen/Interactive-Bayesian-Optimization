@@ -134,6 +134,7 @@ vendored files (copying upstream's `PROVENANCE.md` drops this section; keep it).
 | File | Change | Why |
 |---|---|---|
 | `_base.py`, `DynamicOptimizerBase._maximize` | `optimize_acqf` options gain `"init_batch_limit": 128`. | Without it BoTorch scores the `raw_samples` (1024 in BOforUnity) initial candidates `batch_limit` = `num_restarts` (10) at a time. Measured on torch 2.14.1 / BoTorch 0.18.1, one thread, seed 3, 5 Sobol seeds + 15 optimization iterations, median of three interleaved runs: d = 2, mean suggestion 0.42 s → 0.25 s (`_maximize` 3.7 s → 1.2 s over 30 calls); d = 4, 0.70 s → 0.54 s. Every suggestion and the fitted alpha were bit-identical with and without the patch (128, 256 and 1024 all identical; 256 was within measurement noise of 128). Same setting as BOforUnity's `bo.py`/`mobo.py`. |
+| `model.py`, `fit_model` | A lengthscale start whose fit cannot be scored loses; if none can be scored, the model keeps its starting hyperparameters. | Repeated designs (the optimizer keeps proposing the same bound) can collapse the lengthscale of one start. Scoring it then raised `LinAlgError` and ended the study: 8 of 15 simulated sessions of 26 evaluations with a rating that only depends on one parameter. With the change all of them finish. |
 
 `mo_optimizer.py` (`DynamicMOBO`, the multi-objective variant) is not used by BOforUnity's DBO
 backend, which is single-objective. It is kept verbatim so the package stays a faithful copy

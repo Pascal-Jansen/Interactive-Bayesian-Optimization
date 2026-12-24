@@ -386,7 +386,11 @@ def compute_image_embeddings(paths, model_name=DEFAULT_IMAGE_EMBEDDING_MODEL,
     configuration changes.
     """
     if cache_dir:
-        os.makedirs(cache_dir, exist_ok=True)
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+        except OSError as e:  # e.g. a read-only installation folder
+            print(f"Warning: no embedding cache in {cache_dir}: {e}", flush=True)
+            cache_dir = None
 
     embeddings = [None] * len(paths)
     missing = []
@@ -402,7 +406,7 @@ def compute_image_embeddings(paths, model_name=DEFAULT_IMAGE_EMBEDDING_MODEL,
                     embeddings[i] = np.asarray(cached, dtype=np.float64)
                     continue
                 print(f"Warning: ignoring invalid embedding cache file: {cache_file}", flush=True)
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, EOFError) as e:  # EOFError: an empty file
                 print(f"Warning: could not read embedding cache file {cache_file}: {e}", flush=True)
         missing.append(i)
 
@@ -438,7 +442,8 @@ def context_indices_from_dataframe(x_df, setup, n_rows):
     if setup is None:
         return None
 
-    if CONTEXT_CSV_COLUMN not in x_df.columns:
+    column = next((c for c in x_df.columns if str(c).strip().casefold() == CONTEXT_CSV_COLUMN.casefold()), None)
+    if column is None:
         print(
             f"Warning: warm-start parameter CSV has no '{CONTEXT_CSV_COLUMN}' column; "
             f"assigning all rows to the current context '{setup.current_key}'.",
@@ -448,7 +453,7 @@ def context_indices_from_dataframe(x_df, setup, n_rows):
 
     key_by_lower = {k.lower(): i for i, k in enumerate(setup.keys)}
     indices = np.zeros(n_rows, dtype=np.int64)
-    raw_values = list(x_df[CONTEXT_CSV_COLUMN])
+    raw_values = list(x_df[column])
     if len(raw_values) != n_rows:
         raise ValueError(
             f"Warm-start '{CONTEXT_CSV_COLUMN}' column has {len(raw_values)} rows, expected {n_rows}."

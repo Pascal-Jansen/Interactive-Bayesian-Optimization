@@ -54,7 +54,7 @@ ends; every completed evaluation stays logged. A `stop` in place of the init ref
 | `config` | object | Study and optimizer settings (below) |
 | `parameters` | array | Design parameters, in the order they are logged |
 | `objectives` | array | Objectives, in the order they are logged |
-| `user` | object | `userId`, `conditionId`, `groupId` (strings, default `"-1"`). Each study is logged in `<userId>/<conditionId>/run/` (`run_1`, `run_2`, ... for later runs). |
+| `user` | object | `userId`, `conditionId`, `groupId` (strings, default `"-1"`). Each study is logged in `<userId>/<conditionId>/run/` (`run_1`, `run_2`, ... for later runs); CABOP studies in `<userId>/<conditionId>/CABOP/<single or multi>/run/`. |
 | `context` | object or null, optional | Contextual optimization (LCE-M GP), manual section 8.13 |
 | `cabopGroupCosts` | array, optional | CABOP cost model per parameter group, manual section 8.7 |
 
@@ -64,7 +64,7 @@ units. CABOP also reads `group` (string), `tolerance` (fraction of the range, 0.
 
 **Objective**: `key` (unique, distinct from parameter keys), `init: {"low", "high", "minimize"}` with
 `low <= high` and `minimize` 0 (larger is better) or 1 (smaller is better). CABOP's scalarized
-multi-objective mode also reads `weight`.
+multi-objective mode also reads `weight` (above 0, default 1).
 
 Older clients may send `init` as a string, `"low,high"` or `"low,high,minimize"`; servers accept both.
 
@@ -103,7 +103,7 @@ Several measurements of one objective (questionnaire items) are averaged by the 
 | Message | Fields | Meaning |
 |---|---|---|
 | `parameters` | `values: {"<parameter key>": number}`, `iteration` (integer; every iBO server sends it, and the Unreal plugin requires it) | The next design, in the parameters' own units within their bounds. `iteration` is the row's `Iteration` in `ObservationsPerEvaluation.csv`. |
-| `tempCoverage` | `value` (0..1) | Progress of the sampling phase |
+| `tempCoverage` | `value` (0..1) | Progress of the sampling phase; of the whole study with `cabop` |
 | `coverage` | `value` (number) | Hypervolume of the observed designs (several objectives) or best objective value (one) |
 | `optimization_finished` | | No further designs; the server closes the connection |
 
@@ -119,11 +119,11 @@ The server waits up to `BO_ACCEPT_TIMEOUT_SEC` (300 s) for the connection and up
 | Variable | Default | Meaning |
 |---|---|---|
 | `BO_PORT` | 56001 | Listening port; Unity passes its **Optimizer TCP Port**, Unreal its launcher's `--port` (both default to 56001) |
-| `BO_LOG_ROOT` | `./LogData` | Root of the run folders `<userId>/<conditionId>/run/` (manual section 8.12) |
+| `BO_LOG_ROOT` | `./LogData` | Root of the run folders (`user` above; manual section 8.12) |
 | `BO_INIT_ROOT` | `./InitData` | Warm-start files and context data |
 | `BO_ACCEPT_TIMEOUT_SEC`, `BO_SOCKET_TIMEOUT_SEC`, `BO_MAX_RECV_BUF_BYTES` | 300, 3600, 64 MiB | Limits above |
 | `BO_MODEL_LIBRARY` | `botorch` | `botorch`, `botorch_rs` (botorch-rust) or `auto`; a study factor, never changed within a study (`Backend/bo_library.py`) |
-| `BO_TORCH_THREADS` | | Torch thread count |
+| `BO_TORCH_THREADS` | | Threads for BO and DBO (default 1) and for botorch-rust; MOBO and MetaTAF on BoTorch use PyTorch's default |
 
 ## Implementations
 

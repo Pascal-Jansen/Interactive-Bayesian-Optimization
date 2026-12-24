@@ -26,6 +26,7 @@ class VersionTests(unittest.TestCase):
         python_version = re.sub(r"-(alpha|beta|rc)\.", lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m.group(1)], version)
         plugin = json.loads(read("Unreal/Plugins/BayesianOptimization/BayesianOptimization.uplugin"))
         self.assertEqual(single(r'^version: "([^"]+)"$', "CITATION.cff"), version)
+        self.assertEqual(single(r"^Version (\S+)\. There was", "README.md"), version)
         self.assertEqual(single(r'^version = "([^"]+)"$', "Python/pyproject.toml"), python_version)
         self.assertEqual(single(r'^__version__ = "([^"]+)"$', "Python/interactive_bo/__init__.py"), python_version)
         self.assertEqual(single(r"^  bundleVersion: (.+)$", "Unity/ProjectSettings/ProjectSettings.asset"), version)
