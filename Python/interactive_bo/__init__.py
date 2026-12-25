@@ -27,7 +27,7 @@ from .sim_runner import (
     run_sim_warmstarted_study,
 )
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"
 
 __all__ = [
     "DEFAULT_HOST", "DEFAULT_PORT", "PROTOCOL_VERSION", "Design", "IboClient", "Objective", "Parameter",

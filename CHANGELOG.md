@@ -9,6 +9,8 @@ Release notes for versions before 1.5.0 are available on the [GitHub releases pa
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-25
+
 ### Changed
 - BO and MOBO with BoTorch: nine kernel presets, and parameters that depend on another one (gates). Available in Unity, Unreal, the Python client and the protocol; without them the model is the same as before. See manual section 8.17.
 - Dependencies: `botorch` 0.19.0 (was 0.18.1), `botorch-rust` 0.4.1 (was 0.3.0), `torch` 2.16.0 (was 2.15.0), `numpy` 2.5.5 (was 2.5.4), `pandas` 3.1.2 (was 3.1.0), `scikit-learn` 1.10.0 (was 1.9.1) and `loguru` 0.8.0 (was 0.7.3); every other pin is already the newest release. The first Play after updating installs them. The sampling phase stays the same for the same Seed, but later suggestions can differ from earlier versions, so finish a running study before you update.
