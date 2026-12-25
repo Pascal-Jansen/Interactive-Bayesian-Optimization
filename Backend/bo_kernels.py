@@ -78,6 +78,18 @@ def parse_kernel_preset(cfg):
     return normalize_kernel_preset(cfg.get("kernelPreset", DEFAULT_KERNEL_PRESET))
 
 
+def warn_about_unused_settings(cfg, parameters, optimizer):
+    """Print a warning when kernelPreset or gatedBy is set for an ``optimizer`` that does not use it."""
+    unused = []
+    if str(cfg.get("kernelPreset") or "").strip().lower() not in ("", DEFAULT_KERNEL_PRESET):
+        unused.append("kernelPreset")
+    if any(str(p.get("gatedBy") or "").strip() for p in parameters):
+        unused.append("gatedBy")
+    if unused:
+        print(f"Warning: kernel settings are ignored by {optimizer}: {', '.join(unused)}. "
+              "They apply only to the BoTorch optimizer without contexts.", flush=True)
+
+
 def supports_botorch_rs(kernel_preset=DEFAULT_KERNEL_PRESET, parameter_gates=()):
     """True when ``kernel_preset`` and ``parameter_gates`` run on native Rust botorch_rs."""
     preset = normalize_kernel_preset(kernel_preset)
@@ -146,7 +158,11 @@ def parse_parameter_gates(parameters, parameter_names=None):
         if not parent_token:
             continue
 
-        parent_idx = folded_to_index.get(parent_token.casefold())
+        # The exact key first: a client may use keys that differ only in case.
+        if parent_token in parameter_names:
+            parent_idx = parameter_names.index(parent_token)
+        else:
+            parent_idx = folded_to_index.get(parent_token.casefold())
         if parent_idx is None:
             raise ValueError(
                 f"Parameter '{child_key}' gatedBy='{parent_token}' does not match any configured parameter."
@@ -234,9 +250,9 @@ def apply_parameter_gates_tensor(X, gates):
         tau = gate.threshold
         if gate.sharpness > 0.0:
             k = gate.sharpness
-            sig_0 = 1.0 / (1.0 + math.exp(k * tau))
-            sig_1 = 1.0 / (1.0 + math.exp(-k * (1.0 - tau)))
-            denom = max(sig_1 - sig_0, 1e-12)
+            # torch.sigmoid, unlike math.exp, does not overflow for a very sharp gate.
+            sig_0, sig_1 = torch.sigmoid(X.new_tensor([-k * tau, k * (1.0 - tau)]))
+            denom = (sig_1 - sig_0).clamp_min(1e-12)
             weight = ((torch.sigmoid(k * (u_parent - tau)) - sig_0) / denom).clamp(0.0, 1.0)
         else:
             denom = max(1.0 - tau, 1e-12)
@@ -298,10 +314,11 @@ def _shared_additive_matern_kernel_class():
                 self.nu = float(nu)
 
             def forward(self, x1, x2, diag=False, **params):
-                if diag:
-                    return torch.ones(x1.shape[:-1], dtype=x1.dtype, device=x1.device)
                 ls = self.lengthscale.clamp_min(1e-5)
-                diff = torch.abs(x1.unsqueeze(-2) - x2.unsqueeze(-3)) / ls.unsqueeze(-1)
+                if diag:
+                    diff = torch.abs(x1 - x2) / ls
+                else:
+                    diff = torch.abs(x1.unsqueeze(-2) - x2.unsqueeze(-3)) / ls.unsqueeze(-1)
                 if self.nu == 0.5:
                     k_1d = torch.exp(-diff)
                 elif self.nu == 1.5:

@@ -7,6 +7,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+import bo_kernels
 import bo_normalize
 # Socket, NDJSON, init parsing and log-writing plumbing shared by every backend.
 from bo_protocol import (
@@ -146,6 +147,7 @@ def init_parameter_and_objective_metadata(init_msg):
     parameters, objectives, parameter_names, objective_names = parse_keys(
         init_msg, PROBLEM_DIM, NUM_OBJS,
         ("UserID", "ConditionID", "GroupID", "Timestamp", "Iteration", "Phase", "IsBest", "IsPareto"))
+    bo_kernels.warn_about_unused_settings(init_msg.get("config") or {}, parameters, "the CABOP optimizer")
 
     bounds = [parse_param_init(p.get("init")) for p in parameters]
     # CABOP maps parameters to [0,1] by (x - lo) / (hi - lo); a frozen parameter would turn

@@ -456,6 +456,11 @@ class _BackendMixin:
         self.assertEqual(info["kernel_preset"], "default")
         self.assertNotIn("parameter_gates", info)
 
+        # Unity sends settings that its Inspector hides while contexts are on; they must not stop the study.
+        msg["config"]["kernelPreset"] = "unknown"
+        msg["parameters"][1]["gatedBy"] = "missing"
+        self.assertIn("are ignored", self._main(module, msg, BO_MODEL_LIBRARY=None))
+
     def test_options_carry_the_seed_on_botorch_rs_only(self):
         module = self._load()
         captured = []

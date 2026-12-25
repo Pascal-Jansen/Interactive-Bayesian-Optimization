@@ -595,21 +595,16 @@ def main():
         validate_parameter_bounds(parameter_names, parameters_info, "BoTorch")
         validate_objective_bounds(objective_names, objectives_info)
 
-        KERNEL_PRESET = bo_kernels.parse_kernel_preset(cfg)
-        PARAMETER_GATES = bo_kernels.parse_parameter_gates(parameters, parameter_names)
-
-        if CONTEXT_SETUP is not None:
+        # RunInfo.json records the settings of the model that runs; contexts have their own model.
+        KERNEL_PRESET, PARAMETER_GATES = bo_kernels.DEFAULT_KERNEL_PRESET, ()
+        if CONTEXT_SETUP is None:
+            KERNEL_PRESET = bo_kernels.parse_kernel_preset(cfg)
+            PARAMETER_GATES = bo_kernels.parse_parameter_gates(parameters, parameter_names)
+        else:
             init_root = os.environ.get("BO_INIT_ROOT") or os.path.join(os.getcwd(), "InitData")
             context_support.resolve_embeddings(CONTEXT_SETUP, init_root=init_root)
             print("Contextual optimization:", context_support.describe(CONTEXT_SETUP), flush=True)
-            if KERNEL_PRESET != bo_kernels.DEFAULT_KERNEL_PRESET or PARAMETER_GATES:
-                print(
-                    "Warning: contextual optimization uses LCE-M's multi-task GP; "
-                    "kernelPreset and gatedBy apply to plain SingleTaskGP runs and are ignored.",
-                    flush=True,
-                )
-                # RunInfo.json records the settings of the model that runs.
-                KERNEL_PRESET, PARAMETER_GATES = bo_kernels.DEFAULT_KERNEL_PRESET, ()
+            bo_kernels.warn_about_unused_settings(cfg, parameters, "contextual optimization")
 
         ref_point = reference_point(NUM_OBJS)
         problem_bounds = torch.stack(

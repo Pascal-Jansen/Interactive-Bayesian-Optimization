@@ -137,6 +137,10 @@ namespace BayesianOptimization.Tests.EditMode
                 string errs = string.Join(" ", BoConfigValidator.GetErrors(manager));
                 Assert.That(errs, Does.Contain("Gate Threshold"));
                 Assert.That(errs, Does.Contain("Gate Neutral"));
+
+                // With contexts the Inspector hides the gate fields and the backend ignores them
+                manager.contextualOptimization = true;
+                Assert.That(string.Join(" ", BoConfigValidator.GetErrors(manager)), Does.Not.Contain("Gate "));
             }
             finally { UnityEngine.Object.DestroyImmediate(target); }
         }

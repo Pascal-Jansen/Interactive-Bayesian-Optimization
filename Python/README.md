@@ -37,6 +37,8 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
 - `Study` builds the init message. `backend=` selects the optimizer (`botorch`, `cabop`, `dbo`, `meta-taf`);
   `config={...}` passes further settings (backend options, warm start) and `extra={...}` further init fields
   (`context`, `cabopGroupCosts`), as listed in the protocol.
+- `Study(..., kernel_preset="matern32_iso")` and `Parameter("size", 0, 1, gated_by="opacity")` set the kernel preset and
+  dependent parameters ([manual 8.17](../docs/unity-manual.md#817-kernel-presets-and-dependent-parameters)).
 - `run_study(study, evaluate, port=...)` runs the whole loop with a function.
 - The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`; CABOP adds
   `CABOP/single/` or `CABOP/multi/` before `run/`), in the same format as the Unity integration.

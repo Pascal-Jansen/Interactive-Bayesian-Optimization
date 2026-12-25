@@ -256,7 +256,9 @@ namespace BayesianOptimization.Scripts
                 }
             }
 
-            if (manager.optimizerBackend == BoForUnityManager.OptimizerBackend.BoTorch && manager.parameters != null)
+            // With contexts the backend ignores gates and the Inspector hides them.
+            if (manager.optimizerBackend == BoForUnityManager.OptimizerBackend.BoTorch &&
+                !manager.contextualOptimization && manager.parameters != null)
                 AddParameterGateErrors(errors, manager.parameters, parameterKeys);
 
             if (manager.optimizerBackend == BoForUnityManager.OptimizerBackend.MetaTAF && manager.seed < 0)

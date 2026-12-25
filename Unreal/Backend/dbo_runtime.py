@@ -60,6 +60,7 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
+import bo_kernels
 import bo_normalize
 from bo_library import draw_sobol_samples
 import dbo_torch
@@ -656,6 +657,7 @@ def main():
 
         parameters, objectives, parameter_names, objective_names = parse_keys(
             init_msg, PROBLEM_DIM, NUM_OBJS, OBSERVATION_FIXED_COLUMNS)
+        bo_kernels.warn_about_unused_settings(cfg, parameters, "the DBO optimizer")
         parameters_info = [parse_param_init(p.get("init")) for p in parameters]
         objectives_info = [parse_obj_init(o.get("init")) for o in objectives]
         # DynamicBO requires hi > lo on every axis; a frozen parameter has no search

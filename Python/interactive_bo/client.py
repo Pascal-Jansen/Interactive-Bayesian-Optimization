@@ -117,7 +117,6 @@ class Study:
     parameters: List[Parameter]
     objectives: List[Objective]
     backend: str = "botorch"
-    kernel_preset: Optional[str] = None
     sampling_iterations: Optional[int] = None  # None: 2 * (number of parameters + 1), as in Unity
     optimization_iterations: int = 10
     seed: int = 3
@@ -126,6 +125,7 @@ class Study:
     group_id: str = "-1"
     config: Dict[str, Any] = field(default_factory=dict)
     extra: Dict[str, Any] = field(default_factory=dict)
+    kernel_preset: Optional[str] = None  # None: the backend's default model; only for backend="botorch"
 
     def validate(self) -> None:
         if not self.parameters or not self.objectives:

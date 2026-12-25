@@ -109,6 +109,7 @@ Several scientific publications have built upon **Bayesian Optimization for Unit
   * [8.14 Meta-BO (MetaTAF): Transfer from Prior Participants](#814-meta-bo-metataf-transfer-from-prior-participants)
   * [8.15 Dynamic BO (DBO): Optimizing a Drifting Objective](#815-dynamic-bo-dbo-optimizing-a-drifting-objective)
   * [8.16 Model Library: BoTorch or botorch-rust](#816-model-library-botorch-or-botorch-rust)
+  * [8.17 Kernel Presets and Dependent Parameters](#817-kernel-presets-and-dependent-parameters)
 * [9. Troubleshooting](#9-troubleshooting)
 * [10. System Architecture](#10-system-architecture)
 * [11. Portability to Your Own Project](#11-portability-to-your-own-project)
@@ -487,6 +488,7 @@ Adjustable options, top to bottom:
 |-----------------------|-----------------------------------------------------------------------------------|
 | **Value**             | Value assigned by the optimizer in each sampling/optimization iteration.          |
 | **Lower/Upper Bound** | Bounds that restrict the parameter. Lower must be below Upper (every backend refuses equal bounds at startup); to keep a parameter fixed, remove it from the optimizer and set it in the scene. |
+| **Gated By**          | Optional, BoTorch without contexts: another parameter that switches this one on and off (see [8.17](#817-kernel-presets-and-dependent-parameters)). |
 | **CABOP Group**       | Parameter group used by CABOP for group-wise cost modeling (`default` if empty). |
 | **CABOP Tolerance**   | Reuse tolerance for CABOP, as a **fraction of the parameter's range** (`0`–`1`; default `0.05` = 5 % of Upper − Lower). A proposal this close to an earlier design reuses it (`unchanged`/`swapped` cost) instead of acquiring a new one. |
 | **CABOP Prefabricated Values** | Optional discrete values for CABOP snapping (nearest value is used). Must lie within the parameter's bounds. |
@@ -1255,6 +1257,45 @@ the Model Library selector and optional openbo runtime retain their existing beh
 A development version can be built from source with a Rust toolchain
 ([rustup.rs](https://rustup.rs)):
 `"<that path>" -m pip install "botorch-rust @ git+https://github.com/M-Colley/botorch-rust#subdirectory=botorch_pyo3"`.
+
+### 8.17 Kernel Presets and Dependent Parameters
+
+Two optional settings tell the model more about your design space. Both apply to the **BoTorch** backend without
+contexts; the other backends and contextual optimization ignore them and say so in the Console. Decide on them before
+the study and keep them fixed within it. `RunInfo.json` records both.
+
+**Kernel preset.** The kernel is the model's assumption about how similar two designs have to be to get similar ratings.
+Set it in the `BoForUnityManager` inspector, section **Optimizer Backend**, **GP Kernel Preset** (field
+`botorchKernelPreset`; `kernelPreset` in the protocol, `kernel_preset` in the Python client). `Default` is BoTorch's
+standard model and a good choice when you have no reason for another one. As starting points for the others:
+
+| **Your study** | **Preset** |
+|---|---|
+| Four or more parameters | `Matern32DimScaledArd` |
+| Coarse or noisy ratings, such as short Likert scales, and few trials | `Matern32Iso` (one length scale for all parameters, so less to learn) |
+| Six or more parameters and few trials | `SharedAddInterMatern32` (mostly separate effects per parameter, plus their interaction) |
+| Ratings that jump at a threshold, for example a barely noticeable vibration | `Matern12Ard` |
+
+Also available: `Matern52Ard`, `Matern32Ard`, `RqIso` and `SharedAddMatern32` (separate effects only, no interaction).
+In the protocol and the Python client the names are written like `matern32_dimscaled_ard`
+([protocol](../protocol/README.md)).
+
+**Dependent parameters (gates).** Some parameters have no effect while another one is off: the size of an icon does not
+matter while its opacity is 0. Without a gate the model treats two invisible icons of different size as different
+designs. In the size parameter, set **Gated By** to the key of the opacity parameter, and the model treats them as the
+same. The other fields use the normalized range, in which 0 is the lower and 1 the upper bound:
+
+* **Gate Threshold** (default 0): the parameter has no effect while the other one is at or below this value.
+* **Gate Neutral** (default 0): the value the model uses for the parameter while it has no effect.
+* **Gate Sharpness** (default 0): 0 lets the effect grow evenly above the threshold. A value above 0, such as 20,
+  switches it on more abruptly around the threshold; with a threshold above 0 it then already has part of its effect
+  just below it.
+
+Gates can form a chain (A switches B, B switches C) but no circle. They change only what the model learns: the optimizer
+still proposes a value for every parameter, and the logs contain the values as proposed.
+
+`SharedAddMatern32`, `SharedAddInterMatern32` and all gates run on BoTorch only. With the botorch-rust model library
+([8.16](#816-model-library-botorch-or-botorch-rust)) such a run falls back to BoTorch with a message in the Console.
 
 <br>
 

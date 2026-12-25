@@ -1,5 +1,7 @@
 """Unit and real-stack tests for Backend/bo_kernels.py and its integration with bo_library."""
 
+import contextlib
+import io
 import math
 import os
 import pathlib
@@ -99,6 +101,27 @@ class ParameterGateParsingTests(unittest.TestCase):
         self.assertEqual(gates[0].parent_key, "visible")
         self.assertEqual(gates[1].parent_key, "alpha")
         self.assertEqual(gates[2].neutral, 0.5)
+
+    def test_a_gate_prefers_the_parent_with_exactly_this_key(self):
+        gates = bo_kernels.parse_parameter_gates([{"key": "A"}, {"key": "a"}, {"key": "c", "gatedBy": "A"}])
+        self.assertEqual(gates[0].parent_index, 0)
+        gates = bo_kernels.parse_parameter_gates([{"key": "Size"}, {"key": "c", "gatedBy": "size"}])
+        self.assertEqual(gates[0].parent_key, "Size")
+
+    def test_optimizers_without_presets_and_gates_warn(self):
+        def warning(cfg, parameters):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                bo_kernels.warn_about_unused_settings(cfg, parameters, "the DBO optimizer")
+            return out.getvalue()
+
+        plain, gated = {"key": "a", "gatedBy": None}, {"key": "b", "gatedBy": "a"}
+        self.assertEqual(warning({}, [plain]), "")
+        self.assertEqual(warning({"kernelPreset": " Default "}, [plain]), "")
+        self.assertIn("ignored by the DBO optimizer: kernelPreset, gatedBy.",
+                      warning({"kernelPreset": "rq_iso"}, [plain, gated]))
+        for name in ("cabop_runtime.py", "dbo_runtime.py", "meta_mobo_runtime.py", "bo.py", "mobo.py"):
+            self.assertIn("bo_kernels.warn_about_unused_settings(", (BACKEND_DIR / name).read_text(encoding="utf-8"))
 
     def test_rejects_unknown_self_cyclic_and_out_of_range_gates(self):
         bad_cases = [
@@ -201,6 +224,34 @@ class RealStackKernelAndGatingTests(unittest.TestCase):
 
         warped.sum().backward()
         self.assertTrue(torch.all(torch.isfinite(x.grad)))
+
+    def test_a_very_sharp_gate_does_not_overflow(self):
+        import torch
+
+        for sharpness, threshold in ((1500.0, 0.5), (1e6, 0.0), (1e6, 0.999)):
+            with self.subTest(sharpness=sharpness, threshold=threshold):
+                gates = bo_kernels.parse_parameter_gates([
+                    {"key": "p"},
+                    {"key": "c", "gatedBy": "p", "gateThreshold": threshold, "gateNeutral": 0.0,
+                     "gateSharpness": sharpness},
+                ])
+                x = torch.tensor([[0.0, 0.8], [1.0, 0.8]], dtype=torch.double, requires_grad=True)
+                warped = bo_kernels.apply_parameter_gates_tensor(x, gates)
+                self.assertAlmostEqual(float(warped[0, 1]), 0.0, places=6)
+                self.assertAlmostEqual(float(warped[1, 1]), 0.8, places=6)
+                warped.sum().backward()
+                self.assertTrue(torch.all(torch.isfinite(x.grad)))
+
+    def test_the_diagonal_of_the_additive_kernel_matches_its_matrix(self):
+        import torch
+
+        torch.manual_seed(3)
+        x1, x2 = torch.rand(2, 5, 3, dtype=torch.double)
+        _, model = bo_kernels.build_single_task_gp(
+            torch.rand(6, 3, dtype=torch.double), torch.rand(6, 1, dtype=torch.double),
+            library="botorch", kernel_preset="shared_add_matern32")
+        kernel = model.covar_module
+        torch.testing.assert_close(kernel(x1, x2, diag=True), kernel(x1, x2).to_dense().diagonal())
 
     def test_all_presets_fit_single_and_multi_objective_gps_on_botorch(self):
         import torch
