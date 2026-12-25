@@ -17,7 +17,9 @@ _CORE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE_DIR not in sys.path:
     sys.path.insert(0, _CORE_DIR)
 
-from interactive_bo import IboClient, Objective, Parameter, Study, launch_server, run_study  # noqa: E402
+from interactive_bo import (  # noqa: E402
+    IboClient, Objective, Parameter, Study, launch_server, run_sim_warmstarted_study, run_study,
+)
 from interactive_bo.demo import STUDY_OBJECTIVES, STUDY_PARAMETERS, simulated_participant  # noqa: E402
 
 PYTHON = os.environ.get("IBO_TEST_PYTHON")
@@ -51,6 +53,30 @@ class EndToEndTests(unittest.TestCase):
                 rows = list(csv.DictReader(f))
             self.assertEqual(len(rows), expected_designs, output)
             return history, output
+
+    def test_simulation_before_the_participant(self):
+        def score(x):
+            return 1 - (x["a"] - 0.6) ** 2
+
+        for objectives in (["q"], ["q", "r"]):
+            with self.subTest(objectives=len(objectives)), tempfile.TemporaryDirectory() as tmp:
+                study = Study([Parameter("a", 0, 1)], [Objective(key, 0, 1.5) for key in objectives],
+                              sampling_iterations=3, optimization_iterations=4, user_id="e2e", condition_id="sim",
+                              config={"rawSamples": 64, "numRestarts": 2})
+                history = run_sim_warmstarted_study(
+                    study, lambda x: {key: score(x) + 0.3 for key in objectives},
+                    lambda x: {key: score(x) for key in objectives},
+                    sim_trials=4, server_options={"python": PYTHON, "log_root": tmp, "ready_timeout": 300}, timeout=600)
+                self.assertEqual([h["fidelity_source"] for h in history], ["simulation"] * 4 + ["human"] * 3)
+                logs = {}
+                for condition in ("sim_simulation", "sim"):
+                    log = pathlib.Path(tmp) / "e2e" / condition / "run" / "ObservationsPerEvaluation.csv"
+                    with open(log, newline="", encoding="utf-8") as f:
+                        logs[condition] = list(csv.DictReader(f, delimiter=";"))
+                self.assertEqual([len(logs["sim_simulation"]), len(logs["sim"])], [4, 3])
+                self.assertEqual({row["Context"] for row in logs["sim"]}, {"human"})
+                flag = "IsBest" if len(objectives) == 1 else "IsPareto"
+                self.assertIn("TRUE", {row[flag] for row in logs["sim"]})
 
     def test_multi_objective_botorch(self):
         study = Study(STUDY_PARAMETERS, STUDY_OBJECTIVES, sampling_iterations=3, optimization_iterations=2,

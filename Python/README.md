@@ -48,6 +48,47 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
 - `launch_server` looks for the backend in `IBO_BACKEND_DIR`, then in the repository the package lives in, then in
   `./Backend`; pass `backend_dir=` to use another copy.
 
+## Simulated trials
+
+If you can simulate your study, for example with a simulated user, the simulation can take over part of the trials.
+
+**Simulation first, then the participant.** `run_sim_warmstarted_study` evaluates the first `sim_trials` trials of the
+study in the simulation and the others with the participant:
+
+```python
+from interactive_bo import run_sim_warmstarted_study
+
+history = run_sim_warmstarted_study(
+    study, simulate_trial, run_trial_with_participant, sim_trials=8,
+    server_options={"python": "/path/to/python-with-the-requirements"},
+)
+```
+
+- It starts the server itself, once for each part. The simulation is logged as a study of its own, under the condition
+  ID `<condition_id>_simulation`.
+- The participant's study starts from the simulated data but treats it as a separate context
+  ([manual 8.13](../docs/unity-manual.md#813-contextual-optimization-and-context-embeddings-lce-m-gp)). The model learns
+  how far the simulation agrees with the participant, and the participant's log, `IsBest` and `IsPareto` contain only
+  the participant's trials.
+- It needs `backend="botorch"` and at least one trial with the participant.
+- Simulated trials help only if the simulation finds good designs in the same region as people do. In our tests with a
+  simulation whose best design was a quarter of the range away, the study ended with worse designs than a study with
+  the participant alone. Compare both on a few designs first (`SimToRealCalibrator`, below).
+
+**Several simulated conditions per design.** `run_multicondition_study` evaluates each design under several conditions,
+such as disturbances or postures, and reports one combined score: the mean, the worst condition, the mean made worse by
+the spread (`mean_std`), or the mean of the worst share (`cvar`). It connects to a running server like `run_study`.
+
+**Analysis and further optimizers** need NumPy (`python -m pip install "./Python[simulation]"`):
+
+- `interactive_bo.sim_study`: `SimToRealCalibrator` compares simulated with measured values and corrects the simulation;
+  `select_diverse_pareto_designs` picks a few different good designs; `summarize_parameter_tradeoffs` shows how each
+  parameter relates to each objective. `StudyResult.from_history(history)` turns the history of a study into their input.
+- `interactive_bo.multifidelity_preferential`: `MultiFidelitySurrogateOptimizer` decides for each trial whether the
+  simulation or the participant is worth its cost; `PreferentialPairwiseOptimizer` learns from "A or B?" answers. Your
+  script calls them directly: they work without the iBO server, so your script also has to save the data. With torch
+  and BoTorch installed they use BoTorch's models, otherwise a simpler NumPy model.
+
 ## Command line
 
 Run a complete study with a simulated participant:
@@ -66,7 +107,7 @@ ibo serve --python /path/to/python-with-the-requirements --port 56001
 
 ## Tests
 
-The end-to-end tests run real studies when `IBO_TEST_PYTHON` points to an interpreter with the requirements:
+The tests of the simulation analysis are skipped without NumPy. The end-to-end tests run real studies when `IBO_TEST_PYTHON` points to an interpreter with the requirements:
 
 ```bash
 python -m unittest discover Python/tests
