@@ -59,6 +59,8 @@ For example, two objectives require `python launch_backend.py --backend botorch 
 
 Advanced Init Json accepts three optional root fields: `config`, `context`, and `cabopGroupCosts`. Typed component settings own the core configuration, including dimensions, budgets, backend, seed, and warm start. Attempts to override these fields through Advanced Init Json fail validation. Backend specific fields within `config` are passed to the existing Python runtime. Keep their types and names consistent with that runtime.
 
+For the BoTorch backend, Kernel Preset in the settings and Gated By in a parameter entry select the model's kernel and mark parameters that have no effect while another one is off. The [Unity manual, section 8.17](../docs/unity-manual.md#817-kernel-presets-and-dependent-parameters) explains both; Unreal uses the preset names of the [protocol](../protocol/README.md), such as `matern32_iso`.
+
 For a stationary DynamicBO comparison, use:
 
 ```json

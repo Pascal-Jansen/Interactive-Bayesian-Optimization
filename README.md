@@ -178,6 +178,9 @@ shows which one fits your study.
   feature vector, or by an image that an open_clip vision transformer (ViT-G/14 by default) turns into features.
 - **Model library:** BO, MOBO and MetaTAF run on BoTorch or on [botorch-rust](https://github.com/M-Colley/botorch-rust),
   BoTorch's API implemented in Rust and several times faster per suggestion. DBO always uses botorch-rust.
+- **Kernel presets and dependent parameters** (BO and MOBO): choose model assumptions that suit many parameters, coarse
+  ratings or few trials, and mark parameters that have no effect while another one is off, such as the size of an
+  invisible icon. See [manual 8.17](docs/unity-manual.md#817-kernel-presets-and-dependent-parameters).
 
 ### Running a study
 

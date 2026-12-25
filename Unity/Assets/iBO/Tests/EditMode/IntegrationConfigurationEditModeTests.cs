@@ -72,6 +72,80 @@ namespace BayesianOptimization.Tests.EditMode
         }
 
         [Test]
+        public void ValidatesHierarchicalParameterGatingAndKernelPresetNormalization()
+        {
+            var target = new GameObject("GateValidationTest");
+            try
+            {
+                var manager = target.AddComponent<BoForUnityManager>();
+                manager.optimizerBackend = BoForUnityManager.OptimizerBackend.BoTorch;
+                manager.botorchKernelPreset = BoForUnityManager.BoTorchKernelPreset.SharedAddInterMatern32;
+                manager.parameters = new List<ParameterEntry>
+                {
+                    new ParameterEntry("alpha", new ParameterArgs(0f, 1f)),
+                    new ParameterEntry("size", new ParameterArgs(0.5f, 2f)
+                    {
+                        gatedBy = "alpha",
+                        gateThreshold = 0.05f,
+                        gateNeutral = 0f,
+                        gateSharpness = 20f
+                    }),
+                    new ParameterEntry("hue", new ParameterArgs(0f, 360f)
+                    {
+                        gatedBy = "alpha",
+                        gateThreshold = 0f,
+                        gateNeutral = 0.5f
+                    })
+                };
+                manager.objectives = new List<ObjectiveEntry>
+                {
+                    new ObjectiveEntry("trust", new ObjectiveArgs(1f, 7f, false, 1))
+                };
+
+                Assert.That(BoConfigValidator.GetErrors(manager), Is.Empty);
+
+                var normalizeMethod = typeof(SocketNetwork).GetMethod(
+                    "NormalizeKernelPreset",
+                    BindingFlags.Static | BindingFlags.NonPublic
+                );
+                Assert.That(
+                    normalizeMethod.Invoke(null, new object[] { BoForUnityManager.BoTorchKernelPreset.SharedAddInterMatern32 }),
+                    Is.EqualTo("shared_add_inter_matern32")
+                );
+                Assert.That(
+                    normalizeMethod.Invoke(null, new object[] { BoForUnityManager.BoTorchKernelPreset.Matern32DimScaledArd }),
+                    Is.EqualTo("matern32_dimscaled_ard")
+                );
+
+                // Unknown parent key
+                manager.parameters[1].value.gatedBy = "missing";
+                Assert.That(string.Join(" ", BoConfigValidator.GetErrors(manager)), Does.Contain("does not match"));
+
+                // Self-gating
+                manager.parameters[1].value.gatedBy = "size";
+                Assert.That(string.Join(" ", BoConfigValidator.GetErrors(manager)), Does.Contain("itself"));
+
+                // Cycle: alpha -> size -> alpha
+                manager.parameters[1].value.gatedBy = "alpha";
+                manager.parameters[0].value.gatedBy = "size";
+                Assert.That(string.Join(" ", BoConfigValidator.GetErrors(manager)), Does.Contain("cycle"));
+
+                // Out-of-range threshold / neutral
+                manager.parameters[0].value.gatedBy = "";
+                manager.parameters[1].value.gateThreshold = 1.0f;
+                manager.parameters[1].value.gateNeutral = 1.5f;
+                string errs = string.Join(" ", BoConfigValidator.GetErrors(manager));
+                Assert.That(errs, Does.Contain("Gate Threshold"));
+                Assert.That(errs, Does.Contain("Gate Neutral"));
+
+                // With contexts the Inspector hides the gate fields and the backend ignores them
+                manager.contextualOptimization = true;
+                Assert.That(string.Join(" ", BoConfigValidator.GetErrors(manager)), Does.Not.Contain("Gate "));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(target); }
+        }
+
+        [Test]
         public void AnalyticDesignSpacePassesTheValidator()
         {
             var target = new GameObject("AnalyticDesignSpaceTest");

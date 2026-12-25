@@ -440,6 +440,27 @@ class _BackendMixin:
         self.assertIn("Warning: the model library falls back to BoTorch", out)
         self.assertTrue(module.MODEL_LIBRARY_INFO["fallback"])
 
+    def test_run_info_of_a_contextual_run_omits_the_ignored_preset_and_gates(self):
+        module = self._load()
+        context = {"enabled": True, "currentContext": "a", "embeddingSource": "learned",
+                   "contexts": [{"key": "a"}, {"key": "b"}]}
+        msg = self._init(context)
+        msg["config"].update(nParameters=2, kernelPreset="matern32_iso")
+        msg["parameters"].append({"key": "p1", "gatedBy": "p0", "init": {"low": 0.0, "high": 1.0}})
+        out = self._main(module, msg, BO_MODEL_LIBRARY=None)
+        self.assertIn("are ignored", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            module.PROJECT_PATH = tmp
+            module.write_run_info()
+            info = json.loads((pathlib.Path(tmp) / "RunInfo.json").read_text(encoding="utf-8"))
+        self.assertEqual(info["kernel_preset"], "default")
+        self.assertNotIn("parameter_gates", info)
+
+        # Unity sends settings that its Inspector hides while contexts are on; they must not stop the study.
+        msg["config"]["kernelPreset"] = "unknown"
+        msg["parameters"][1]["gatedBy"] = "missing"
+        self.assertIn("are ignored", self._main(module, msg, BO_MODEL_LIBRARY=None))
+
     def test_options_carry_the_seed_on_botorch_rs_only(self):
         module = self._load()
         captured = []
