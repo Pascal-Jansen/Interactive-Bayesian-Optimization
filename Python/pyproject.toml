@@ -15,6 +15,10 @@ keywords = ["bayesian optimization", "human-in-the-loop", "botorch", "user study
 # Backend/requirements.txt.
 dependencies = []
 
+[project.optional-dependencies]
+# interactive_bo.sim_study and interactive_bo.multifidelity_preferential
+simulation = ["numpy"]
+
 [project.urls]
 Homepage = "https://github.com/Pascal-Jansen/Interactive-Bayesian-Optimization"
 

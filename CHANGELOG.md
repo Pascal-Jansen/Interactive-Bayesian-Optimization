@@ -15,6 +15,7 @@ Release notes for versions before 1.5.0 are available on the [GitHub releases pa
 - With the same Seed, botorch-rust now uses the same Monte Carlo samples as BoTorch, so the suggestions of the two model libraries are usually closer to each other. The model library is still a study factor: do not switch it within a study.
 - Unity checks more settings before a study starts and lists the problems in the Inspector: missing parameters or objectives, no sampling iterations without warm start, warm start without file paths, and a number of objectives the chosen optimizer does not support. The Python client refuses names that differ only in case or surrounding spaces, names of fixed log columns, and parameters with equal bounds.
 - The Unreal launcher also accepts `--model-library auto`, and no longer limits multi-objective optimization with botorch-rust to one thread.
+- Python client: new functions for simulated trials, before the participant or under several conditions per design, with analysis tools and optimizers for mixed simulated and human data and for pairwise preferences. See `Python/README.md`.
 
 ### Fixed
 - Warm-start files and completed runs can be read when Excel saved them as "CSV UTF-8" or when their column names have extra spaces.

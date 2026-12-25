@@ -1,4 +1,4 @@
-"""Unit tests for Backend/multifidelity_preferential.py."""
+"""Unit tests for interactive_bo.multifidelity_preferential."""
 
 from __future__ import annotations
 
@@ -7,33 +7,33 @@ import sys
 import unittest
 from unittest import mock
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError as error:
+    raise unittest.SkipTest("the simulation analysis needs NumPy") from error
 
-TESTS_DIR = Path(__file__).resolve().parent
-BACKEND_DIR = TESTS_DIR.parent / "Backend"
-for _dir in (BACKEND_DIR, TESTS_DIR):
-    if str(_dir) not in sys.path:
-        sys.path.insert(0, str(_dir))
+PYTHON_DIR = Path(__file__).resolve().parents[1]
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
 
-from multifidelity_preferential import (  # noqa: E402
+from interactive_bo import Objective, Parameter  # noqa: E402
+from interactive_bo.multifidelity_preferential import (  # noqa: E402
     MultiFidelitySurrogateOptimizer,
     PreferentialPairwiseOptimizer,
     _botorch_multifidelity_available,
     _botorch_pairwise_available,
 )
-from sim_study import ObjectiveSpec, ParameterSpec  # noqa: E402
-from test_contextual_integration import restore_real_modules  # noqa: E402
 
 
 class MultiFidelityAndPreferentialTests(unittest.TestCase):
     def setUp(self) -> None:
         self.params = [
-            ParameterSpec("gain", 0.0, 1.0),
-            ParameterSpec("elevation", -0.5, 0.5),
+            Parameter("gain", 0.0, 1.0),
+            Parameter("elevation", -0.5, 0.5),
         ]
         self.objectives = [
-            ObjectiveSpec("throughput", 0.0, 10.0, minimize=False),
-            ObjectiveSpec("effort", 0.0, 1.0, minimize=True),
+            Objective("throughput", 0.0, 10.0, minimize=False),
+            Objective("effort", 0.0, 1.0, minimize=True),
         ]
 
     def test_multifidelity_surrogate_transfers_sim_prior_and_weighs_cost(self) -> None:
@@ -101,10 +101,9 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
 
     @unittest.skipUnless(_botorch_multifidelity_available(), "requires real BoTorch multifidelity")
     def test_botorch_multifidelity_gp_backend(self) -> None:
-        restore_real_modules()
         opt = MultiFidelitySurrogateOptimizer(
             self.params,
-            [ObjectiveSpec("throughput", 0.0, 10.0, minimize=False)],
+            [Objective("throughput", 0.0, 10.0, minimize=False)],
             sim_cost=1.0,
             human_cost=8.0,
             seed=3,
@@ -120,7 +119,6 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
 
     @unittest.skipUnless(_botorch_pairwise_available(), "requires real BoTorch pairwise_gp")
     def test_botorch_pairwise_gp_backend(self) -> None:
-        restore_real_modules()
         pref = PreferentialPairwiseOptimizer(self.params, seed=5, backend="botorch")
         p_good = {"gain": 0.75, "elevation": 0.10}
         p_mid = {"gain": 0.45, "elevation": -0.10}
@@ -134,13 +132,13 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
         self.assertAlmostEqual(best["gain"], p_good["gain"], places=9)
         self.assertAlmostEqual(best["elevation"], p_good["elevation"], places=9)
 
+        pref.observe_preference(p_good, {"gain": 0.2, "elevation": 0.3})  # new data: the model is fitted again
         with mock.patch("botorch.fit.fit_gpytorch_mll", side_effect=RuntimeError("no fit")):
             with self.assertWarnsRegex(RuntimeWarning, "no fit.*NumPy"):
                 pref.best_design()
 
     @unittest.skipUnless(_botorch_pairwise_available(), "requires real BoTorch pairwise_gp")
     def test_seed_decides_the_order_of_the_botorch_pair(self) -> None:
-        restore_real_modules()
         state = np.random.get_state()
         self.addCleanup(np.random.set_state, state)
         pairs = []
@@ -151,6 +149,47 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
             np.random.seed(global_seed)
             pairs.append([design["gain"] for design in pref.suggest_pair()])
         np.testing.assert_allclose(pairs, [pairs[0]] * len(pairs), atol=1e-6)
+
+    def test_a_refused_comparison_leaves_no_trace(self) -> None:
+        pref = PreferentialPairwiseOptimizer(self.params, backend="numpy")
+        design = {"gain": 0.5, "elevation": 0.0}
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            pref.observe_preference(design, dict(design))
+        with self.assertRaisesRegex(RuntimeError, "No preference"):
+            pref.best_design()
+
+    @unittest.skipUnless(_botorch_pairwise_available(), "requires real BoTorch pairwise_gp")
+    def test_predictions_are_repeatable_and_leave_the_global_random_state_alone(self) -> None:
+        import torch
+
+        results = []
+        for global_seed in range(3):
+            pref = PreferentialPairwiseOptimizer(self.params[:1], seed=1, backend="botorch")
+            for better, worse in ((0.75, 0.45), (0.45, 0.10), (0.75, 0.10)):
+                pref.observe_preference({"gain": better}, {"gain": worse})
+            np.random.seed(global_seed)
+            torch.manual_seed(global_seed)
+            before = np.random.get_state()[1].copy(), torch.get_rng_state()
+            results.append(np.concatenate(pref.predict_utility([{"gain": 0.2}, {"gain": 0.7}])))
+            pref.best_design()
+            np.testing.assert_array_equal(np.random.get_state()[1], before[0])
+            self.assertTrue(torch.equal(torch.get_rng_state(), before[1]))
+        np.testing.assert_array_equal(results[1:], [results[0]] * 2)
+
+    @unittest.skipUnless(_botorch_multifidelity_available(), "requires real BoTorch multifidelity")
+    def test_the_model_is_fitted_once_per_set_of_observations(self) -> None:
+        from botorch.fit import fit_gpytorch_mll
+
+        opt = MultiFidelitySurrogateOptimizer(self.params, self.objectives[:1], backend="botorch")
+        for gain in (0.1, 0.5, 0.9):
+            opt.observe({"gain": gain, "elevation": 0.0}, {"throughput": 9 * gain}, fidelity=0.0)
+        with mock.patch("botorch.fit.fit_gpytorch_mll", side_effect=fit_gpytorch_mll) as fit:
+            opt.suggest_next()
+            opt.predict([{"gain": 0.3, "elevation": 0.0}])
+            self.assertEqual(fit.call_count, 1)
+            opt.observe({"gain": 0.3, "elevation": 0.1}, {"throughput": 3.0})
+            opt.suggest_next()
+            self.assertEqual(fit.call_count, 2)
 
 
 if __name__ == "__main__":

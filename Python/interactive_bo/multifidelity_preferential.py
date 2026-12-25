@@ -1,22 +1,24 @@
-"""Multi-fidelity sim-to-human and pairwise preferential Bayesian optimization surrogates.
+"""Next trials from simulated and human data together, and from pairwise preferences.
 
-Only ``numpy`` and torch-free sibling modules are imported at module scope so the
-module loads cleanly in lightweight CI jobs while dispatching to BoTorch
-(``SingleTaskMultiFidelityGP``, ``PairwiseGP``,
-``PairwiseLaplaceMarginalLogLikelihood``, ``AnalyticExpectedUtilityOfBestOption``)
-whenever ``torch`` and ``botorch`` are installed.
+A script calls these optimizers directly; they are not optimizers of the iBO server. They need NumPy
+(``pip install "./Python[simulation]"``). Where torch and BoTorch are installed, they use its models
+(``SingleTaskMultiFidelityGP``, ``PairwiseGP`` with ``AnalyticExpectedUtilityOfBestOption``), otherwise a NumPy
+surrogate.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import math
 import warnings
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from sim_study import ObjectiveSpec, ParameterSpec, _finite_number
+from .client import Objective, Parameter
+from .sim_runner import finite_number
+from .sim_study import check_space
 
 
 def _norm_pdf(z: np.ndarray) -> np.ndarray:
@@ -36,13 +38,27 @@ def _warn_numpy_fallback(error: Exception) -> None:
     )
 
 
+@contextmanager
+def _seeded(seed: int) -> Iterator[None]:
+    """Seed torch and NumPy's global generator (PairwiseGP draws from both) and restore their states afterwards."""
+    from botorch.utils.sampling import manual_seed
+
+    state = np.random.get_state()
+    np.random.seed(seed % 2**32)
+    try:
+        with manual_seed(seed):
+            yield
+    finally:
+        np.random.set_state(state)
+
+
 def _botorch_multifidelity_available() -> bool:
     try:
         import torch  # noqa: F401
         from botorch.fit import fit_gpytorch_mll  # noqa: F401
         from botorch.models import SingleTaskMultiFidelityGP  # noqa: F401
 
-        return not getattr(torch, "_IBO_STUB", False) and hasattr(torch.Tensor, "backward")
+        return True
     except Exception:
         return False
 
@@ -57,7 +73,7 @@ def _botorch_pairwise_available() -> bool:
             PairwiseLaplaceMarginalLogLikelihood,
         )
 
-        return not getattr(torch, "_IBO_STUB", False) and hasattr(torch.Tensor, "backward")
+        return True
     except Exception:
         return False
 
@@ -91,18 +107,18 @@ class MultiFidelitySurrogateOptimizer:
 
     def __init__(
         self,
-        parameters: Sequence[ParameterSpec],
-        objectives: Sequence[ObjectiveSpec],
+        parameters: Sequence[Parameter],
+        objectives: Sequence[Objective],
         *,
         sim_cost: float = 1.0,
         human_cost: float = 10.0,
         seed: int = 0,
         backend: str = "auto",
     ) -> None:
-        if not parameters or not objectives:
-            raise ValueError("parameters and objectives must be non-empty")
-        c_sim = _finite_number(sim_cost, "sim_cost")
-        c_hum = _finite_number(human_cost, "human_cost")
+        check_space(parameters, "parameters")
+        check_space(objectives, "objectives")
+        c_sim = finite_number(sim_cost, "sim_cost")
+        c_hum = finite_number(human_cost, "human_cost")
         if c_sim <= 0.0 or c_hum < c_sim:
             raise ValueError("Require 0 < sim_cost <= human_cost")
         if backend not in ("auto", "botorch", "numpy"):
@@ -114,14 +130,16 @@ class MultiFidelitySurrogateOptimizer:
         self.objectives = tuple(objectives)
         self.sim_cost = c_sim
         self.human_cost = c_hum
-        self.rng = np.random.default_rng(int(seed))
+        self.seed = int(seed)
+        self.rng = np.random.default_rng(self.seed)
         self.use_botorch = (
             _botorch_multifidelity_available() if backend == "auto" else (backend == "botorch")
         )
         self.observations: List[MultiFidelityObservation] = []
+        self._fitted: Optional[Tuple[List[MultiFidelityObservation], Any]] = None  # the data and its BoTorch model
 
     def cost_of_fidelity(self, fidelity: float) -> float:
-        s = _finite_number(fidelity, "fidelity")
+        s = finite_number(fidelity, "fidelity")
         if not 0.0 <= s <= 1.0:
             raise ValueError(f"fidelity must lie in [0, 1], got {s}")
         return self.sim_cost + (self.human_cost - self.sim_cost) * s
@@ -156,11 +174,11 @@ class MultiFidelitySurrogateOptimizer:
         fidelity: float = 1.0,
     ) -> None:
         """Record an observation at ``fidelity`` in ``[0, 1]``."""
-        s = _finite_number(fidelity, "fidelity")
+        s = finite_number(fidelity, "fidelity")
         if not 0.0 <= s <= 1.0:
             raise ValueError(f"fidelity must lie in [0, 1], got {s}")
-        clean_p = {p.key: _finite_number(parameters[p.key], p.key) for p in self.parameters}
-        clean_o = {o.key: _finite_number(objectives[o.key], o.key) for o in self.objectives}
+        clean_p = {p.key: finite_number(parameters[p.key], p.key) for p in self.parameters}
+        clean_o = {o.key: finite_number(objectives[o.key], o.key) for o in self.objectives}
         self.observations.append(MultiFidelityObservation(clean_p, clean_o, s))
 
     def _predict_oriented_numpy(
@@ -205,9 +223,10 @@ class MultiFidelitySurrogateOptimizer:
             stds[:, j] = y_std * std
         return means, stds
 
-    def _predict_oriented_botorch(
-        self, x_query: np.ndarray, s_query: np.ndarray
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    def _botorch_model(self) -> Any:
+        """The BoTorch model of the current observations, fitted once per set of observations."""
+        if self._fitted is not None and self._fitted[0] == self.observations:
+            return self._fitted[1]
         import torch
         from botorch.fit import fit_gpytorch_mll
         from botorch.models import SingleTaskMultiFidelityGP
@@ -215,39 +234,40 @@ class MultiFidelitySurrogateOptimizer:
         from gpytorch.mlls import ExactMarginalLogLikelihood
         from gpytorch.mlls.sum_marginal_log_likelihood import SumMarginalLogLikelihood
 
-        n_obs = len(self.observations)
-        n_q = x_query.shape[0]
-        m = len(self.objectives)
-        if n_obs < 2:
-            return self._predict_oriented_numpy(x_query, s_query)
-
-        x_train = np.vstack([self._to_unit(o.parameters) for o in self.observations])
-        s_train = np.array([[o.fidelity] for o in self.observations], dtype=np.float64)
-        xs_train = torch.tensor(np.hstack([x_train, s_train]), dtype=torch.double)
-        y_train = torch.tensor(
-            np.vstack([self._oriented_unit_y(o) for o in self.observations]), dtype=torch.double
+        x_train = torch.tensor(
+            np.vstack([np.append(self._to_unit(o.parameters), o.fidelity) for o in self.observations]),
+            dtype=torch.double,
         )
-        d = len(self.parameters)
-
-        try:
-            if m == 1:
-                model = SingleTaskMultiFidelityGP(xs_train, y_train, data_fidelities=[d])
+        y_train = torch.tensor(np.vstack([self._oriented_unit_y(o) for o in self.observations]), dtype=torch.double)
+        fidelity_column = [len(self.parameters)]
+        with _seeded(self.seed):
+            if len(self.objectives) == 1:
+                model = SingleTaskMultiFidelityGP(x_train, y_train, data_fidelities=fidelity_column)
                 mll = ExactMarginalLogLikelihood(model.likelihood, model)
-                fit_gpytorch_mll(mll)
             else:
-                submodels = [
-                    SingleTaskMultiFidelityGP(xs_train, y_train[:, j : j + 1], data_fidelities=[d])
-                    for j in range(m)
-                ]
-                model = ModelListGP(*submodels)
+                model = ModelListGP(*[
+                    SingleTaskMultiFidelityGP(x_train, y_train[:, j : j + 1], data_fidelities=fidelity_column)
+                    for j in range(len(self.objectives))
+                ])
                 mll = SumMarginalLogLikelihood(model.likelihood, model)
-                fit_gpytorch_mll(mll)
+            fit_gpytorch_mll(mll)
+        self._fitted = (list(self.observations), model)
+        return model
 
-            xs_q = torch.tensor(np.column_stack([x_query, s_query]), dtype=torch.double)
+    def _predict_oriented_botorch(
+        self, x_query: np.ndarray, s_query: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        if len(self.observations) < 2:
+            return self._predict_oriented_numpy(x_query, s_query)
+        try:
+            import torch
+
+            model = self._botorch_model()
             with torch.no_grad():
-                post = model.posterior(xs_q)
-                mean = post.mean.cpu().numpy().reshape(n_q, m)
-                std = np.sqrt(np.maximum(post.variance.cpu().numpy().reshape(n_q, m), 1e-9))
+                post = model.posterior(torch.tensor(np.column_stack([x_query, s_query]), dtype=torch.double))
+                shape = (x_query.shape[0], len(self.objectives))
+                mean = post.mean.cpu().numpy().reshape(shape)
+                std = np.sqrt(np.maximum(post.variance.cpu().numpy().reshape(shape), 1e-9))
             return mean, std
         except Exception as error:
             _warn_numpy_fallback(error)
@@ -262,7 +282,7 @@ class MultiFidelitySurrogateOptimizer:
         """Predict posterior ``(means, stds)`` in original objective units at ``fidelity``."""
         if not candidates:
             raise ValueError("candidates must be non-empty")
-        s = _finite_number(fidelity, "fidelity")
+        s = finite_number(fidelity, "fidelity")
         if not 0.0 <= s <= 1.0:
             raise ValueError(f"fidelity must lie in [0, 1], got {s}")
 
@@ -292,7 +312,7 @@ class MultiFidelitySurrogateOptimizer:
         """Propose the next ``(parameters, fidelity)`` maximizing high-fidelity gain per unit cost."""
         if not candidate_fidelities:
             raise ValueError("candidate_fidelities must be non-empty")
-        fids = [float(_finite_number(f, "fidelity")) for f in candidate_fidelities]
+        fids = [float(finite_number(f, "fidelity")) for f in candidate_fidelities]
         if any(f < 0.0 or f > 1.0 for f in fids):
             raise ValueError("All candidate_fidelities must lie in [0, 1]")
 
@@ -308,7 +328,7 @@ class MultiFidelitySurrogateOptimizer:
                 expected_cost=self.cost_of_fidelity(f0),
             )
 
-        # Random Chebyshev scalarization weights across objectives for multi-objective exploration
+        # A random weighted sum of the objectives per suggestion, so that repeated calls explore different trade-offs.
         raw_w = self.rng.exponential(scale=1.0, size=m)
         weights = raw_w / np.sum(raw_w)
 
@@ -359,7 +379,7 @@ class MultiFidelitySurrogateOptimizer:
 
 
 class PreferentialPairwiseOptimizer:
-    """Human-in-the-loop pairwise A/B preference optimizer using ``PairwiseGP`` and ``qEUBO``.
+    """Human-in-the-loop pairwise A/B preference optimizer that asks which of two designs is better.
 
     Dispatches to BoTorch ``PairwiseGP`` + ``AnalyticExpectedUtilityOfBestOption`` when
     available, and falls back to an exact Laplace-approximated Probit GP with analytic
@@ -368,25 +388,26 @@ class PreferentialPairwiseOptimizer:
 
     def __init__(
         self,
-        parameters: Sequence[ParameterSpec],
+        parameters: Sequence[Parameter],
         *,
         seed: int = 0,
         backend: str = "auto",
     ) -> None:
-        if not parameters:
-            raise ValueError("parameters must be non-empty")
+        check_space(parameters, "parameters")
         if backend not in ("auto", "botorch", "numpy"):
             raise ValueError(f"Unknown backend {backend!r}; expected 'auto', 'botorch', or 'numpy'")
         if backend == "botorch" and not _botorch_pairwise_available():
             raise RuntimeError("BoTorch pairwise preference modules are not installed")
 
         self.parameters = tuple(parameters)
-        self.rng = np.random.default_rng(int(seed))
+        self.seed = int(seed)
+        self.rng = np.random.default_rng(self.seed)
         self.use_botorch = (
             _botorch_pairwise_available() if backend == "auto" else (backend == "botorch")
         )
         self._points_unit: List[np.ndarray] = []
         self._comparisons: List[Tuple[int, int]] = []
+        self._fitted: Optional[Tuple[int, Any]] = None  # number of comparisons and their BoTorch model
 
     def _to_unit(self, params: Mapping[str, float]) -> np.ndarray:
         return np.array(
@@ -416,11 +437,10 @@ class PreferentialPairwiseOptimizer:
         rejected: Mapping[str, float],
     ) -> None:
         """Record that a participant preferred ``preferred`` over ``rejected``."""
-        w_idx = self._register_point(self._to_unit(preferred))
-        l_idx = self._register_point(self._to_unit(rejected))
-        if w_idx == l_idx:
+        winner, loser = self._to_unit(preferred), self._to_unit(rejected)
+        if float(np.linalg.norm(winner - loser)) <= 1e-9:
             raise ValueError("preferred and rejected designs must be distinct")
-        self._comparisons.append((w_idx, l_idx))
+        self._comparisons.append((self._register_point(winner), self._register_point(loser)))
 
     def _rbf_kernel(self, xa: np.ndarray, xb: np.ndarray) -> np.ndarray:
         ls = 0.30 * math.sqrt(float(max(len(self.parameters), 1)))
@@ -486,6 +506,23 @@ class PreferentialPairwiseOptimizer:
         cov_q = 0.5 * (cov_q + cov_q.T) + 1e-8 * np.eye(n_q)
         return mean_q, cov_q
 
+    def _botorch_model(self) -> Any:
+        """The BoTorch model of the current comparisons, fitted once per set of comparisons."""
+        if self._fitted is not None and self._fitted[0] == len(self._comparisons):
+            return self._fitted[1]
+        import torch
+        from botorch.fit import fit_gpytorch_mll
+        from botorch.models.pairwise_gp import PairwiseGP, PairwiseLaplaceMarginalLogLikelihood
+
+        with _seeded(self.seed):
+            model = PairwiseGP(
+                torch.tensor(np.vstack(self._points_unit), dtype=torch.double),
+                torch.tensor(self._comparisons, dtype=torch.long),
+            )
+            fit_gpytorch_mll(PairwiseLaplaceMarginalLogLikelihood(model.likelihood, model))
+        self._fitted = (len(self._comparisons), model)
+        return model
+
     def predict_utility(
         self, candidates: Sequence[Mapping[str, float]]
     ) -> Tuple[np.ndarray, np.ndarray]:
@@ -497,18 +534,9 @@ class PreferentialPairwiseOptimizer:
         if self.use_botorch and self._points_unit and self._comparisons:
             try:
                 import torch
-                from botorch.fit import fit_gpytorch_mll
-                from botorch.models.pairwise_gp import (
-                    PairwiseGP,
-                    PairwiseLaplaceMarginalLogLikelihood,
-                )
 
-                datapoints = torch.tensor(np.vstack(self._points_unit), dtype=torch.double)
-                comps = torch.tensor(self._comparisons, dtype=torch.long)
-                model = PairwiseGP(datapoints, comps)
-                mll = PairwiseLaplaceMarginalLogLikelihood(model.likelihood, model)
-                fit_gpytorch_mll(mll)
-                with torch.no_grad():
+                model = self._botorch_model()
+                with _seeded(self.seed), torch.no_grad():
                     post = model.posterior(torch.tensor(x_q, dtype=torch.double))
                     mean = post.mean.cpu().numpy().reshape(-1)
                     std = np.sqrt(np.maximum(post.variance.cpu().numpy().reshape(-1), 1e-9))
@@ -544,37 +572,17 @@ class PreferentialPairwiseOptimizer:
             try:
                 import torch
                 from botorch.acquisition.preference import AnalyticExpectedUtilityOfBestOption
-                from botorch.fit import fit_gpytorch_mll
-                from botorch.models.pairwise_gp import (
-                    PairwiseGP,
-                    PairwiseLaplaceMarginalLogLikelihood,
-                )
                 from botorch.optim import optimize_acqf
-                from botorch.utils.sampling import manual_seed
 
-                seed = int(self.rng.integers(2**31))
-                numpy_state = np.random.get_state()
-                np.random.seed(seed)  # PairwiseGP perturbs its start values with np.random
-                try:
-                    with manual_seed(seed):
-                        datapoints = torch.tensor(np.vstack(self._points_unit), dtype=torch.double)
-                        comps = torch.tensor(self._comparisons, dtype=torch.long)
-                        model = PairwiseGP(datapoints, comps)
-                        mll = PairwiseLaplaceMarginalLogLikelihood(model.likelihood, model)
-                        fit_gpytorch_mll(mll)
-                        acqf = AnalyticExpectedUtilityOfBestOption(pref_model=model)
-                        bounds = torch.stack(
-                            [torch.zeros(d, dtype=torch.double), torch.ones(d, dtype=torch.double)]
-                        )
-                        pair, _ = optimize_acqf(
-                            acq_function=acqf,
-                            bounds=bounds,
-                            q=2,
-                            num_restarts=4,
-                            raw_samples=64,
-                        )
-                finally:
-                    np.random.set_state(numpy_state)
+                model = self._botorch_model()
+                with _seeded(int(self.rng.integers(2**31))):
+                    pair, _ = optimize_acqf(
+                        acq_function=AnalyticExpectedUtilityOfBestOption(pref_model=model),
+                        bounds=torch.tensor([[0.0] * d, [1.0] * d], dtype=torch.double),
+                        q=2,
+                        num_restarts=4,
+                        raw_samples=64,
+                    )
                 p_np = pair.detach().cpu().numpy()
                 if float(np.linalg.norm(p_np[0] - p_np[1])) > 1e-5:
                     return self._from_unit(p_np[0]), self._from_unit(p_np[1])

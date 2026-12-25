@@ -1,61 +1,31 @@
-"""Multi-condition robust simulation evaluators, Pareto selection, and Sim-to-Real calibration."""
+"""Analysis of finished studies: diverse Pareto designs, parameter trade-offs and sim-to-real calibration.
+
+Needs NumPy (``pip install "./Python[simulation]"``).
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
-from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
 
 import numpy as np
 
-
-def _finite_number(value: Any, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
-        raise TypeError(f"{label} must be a finite number, got {value!r}")
-    out = float(value)
-    if not math.isfinite(out):
-        raise ValueError(f"{label} must be finite, got {value!r}")
-    return out
+from .client import Objective, Parameter
+from .sim_runner import Evaluator, finite_number
 
 
-@dataclass(frozen=True)
-class ParameterSpec:
-    """Bounded continuous design parameter specification."""
-
-    key: str
-    low: float
-    high: float
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.key, str) or not self.key.strip():
-            raise ValueError("ParameterSpec.key must be a non-empty string")
-        lo = _finite_number(self.low, f"parameter '{self.key}' low")
-        hi = _finite_number(self.high, f"parameter '{self.key}' high")
-        if hi <= lo:
-            raise ValueError(f"ParameterSpec '{self.key}' requires high > low, got ({lo}, {hi})")
-        object.__setattr__(self, "low", lo)
-        object.__setattr__(self, "high", hi)
-
-
-@dataclass(frozen=True)
-class ObjectiveSpec:
-    """Bounded scalar optimization objective specification."""
-
-    key: str
-    low: float
-    high: float
-    minimize: bool = False
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.key, str) or not self.key.strip():
-            raise ValueError("ObjectiveSpec.key must be a non-empty string")
-        lo = _finite_number(self.low, f"objective '{self.key}' low")
-        hi = _finite_number(self.high, f"objective '{self.key}' high")
-        if hi <= lo:
-            raise ValueError(f"ObjectiveSpec '{self.key}' requires high > low, got ({lo}, {hi})")
-        object.__setattr__(self, "low", lo)
-        object.__setattr__(self, "high", hi)
-        object.__setattr__(self, "minimize", bool(self.minimize))
+def check_space(items: Sequence[Union[Parameter, Objective]], label: str) -> None:
+    """Refuse missing or duplicate keys and bounds that are not finite with low < high."""
+    if not items:
+        raise ValueError(f"{label} must be non-empty")
+    keys = [item.key for item in items]
+    if any(not isinstance(key, str) or not key.strip() for key in keys) or len(set(keys)) != len(keys):
+        raise ValueError(f"{label} need unique, non-empty keys, got {keys}")
+    for item in items:
+        low, high = finite_number(item.low, f"'{item.key}' low"), finite_number(item.high, f"'{item.key}' high")
+        if high <= low:
+            raise ValueError(f"'{item.key}' needs low < high, got ({low}, {high})")
 
 
 @dataclass(frozen=True)
@@ -72,11 +42,13 @@ class StudyResult:
     """Completed study trace supporting exact non-dominated Pareto extraction."""
 
     trials: Tuple[TrialRecord, ...]
-    coverage_trace: Tuple[float, ...] = ()
-    finished: bool = True
-    aborted: bool = False
 
-    def pareto_trials(self, objectives: Sequence[ObjectiveSpec]) -> Tuple[TrialRecord, ...]:
+    @classmethod
+    def from_history(cls, history: Sequence[Mapping[str, Any]]) -> StudyResult:
+        """The result of a study from the history that ``run_study`` and the simulation runners return."""
+        return cls(tuple(TrialRecord(h["iteration"], dict(h["parameters"]), dict(h["objectives"])) for h in history))
+
+    def pareto_trials(self, objectives: Sequence[Objective]) -> Tuple[TrialRecord, ...]:
         """Return the non-dominated subset of ``trials`` with respect to ``objectives``."""
         if not self.trials or not objectives:
             return ()
@@ -102,166 +74,11 @@ class StudyResult:
         return tuple(keep)
 
 
-EvaluatorFn = Callable[[Dict[str, float]], Mapping[str, float]]
-AggregationKind = str
-_VALID_AGGREGATIONS = frozenset({"mean", "worst_case", "mean_std", "cvar"})
-
-
-@dataclass(frozen=True)
-class EvaluationCondition:
-    """One operating regime, disturbance profile, or participant configuration."""
-
-    condition_id: str
-    weight: float = 1.0
-    seed: int = 0
-    metadata: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.condition_id, str) or not self.condition_id.strip():
-            raise ValueError("EvaluationCondition.condition_id must be non-empty")
-        w = _finite_number(self.weight, f"condition '{self.condition_id}' weight")
-        if w <= 0.0:
-            raise ValueError("EvaluationCondition.weight must be positive")
-        object.__setattr__(self, "weight", w)
-
-
-ConditionEvaluatorFn = Callable[[Dict[str, float], EvaluationCondition], Mapping[str, float]]
-
-
-def _weighted_cvar_upper(values: np.ndarray, weights: np.ndarray, alpha: float) -> float:
-    tail_mass = 1.0 - alpha
-    if tail_mass <= 1e-12:
-        return float(np.max(values))
-    order = np.argsort(values)[::-1]
-    v_sorted = values[order]
-    w_sorted = weights[order]
-    remaining = tail_mass
-    accum = 0.0
-    for val, w in zip(v_sorted, w_sorted):
-        take = min(remaining, float(w))
-        accum += take * float(val)
-        remaining -= take
-        if remaining <= 1e-12:
-            break
-    return accum / tail_mass
-
-
-def aggregate_condition_values(
-    values: Sequence[float],
-    weights: Sequence[float],
-    *,
-    minimize: bool,
-    mode: AggregationKind = "mean",
-    risk_beta: float = 1.0,
-    cvar_alpha: float = 0.5,
-) -> float:
-    """Aggregate per-condition scalar outcomes respecting objective optimization sense."""
-    if mode not in _VALID_AGGREGATIONS:
-        raise ValueError(f"Unknown aggregation mode {mode!r}; expected {sorted(_VALID_AGGREGATIONS)}")
-    v = np.asarray(values, dtype=np.float64)
-    w = np.asarray(weights, dtype=np.float64)
-    if v.ndim != 1 or len(v) == 0 or v.shape != w.shape:
-        raise ValueError("values and weights must be non-empty 1D sequences of equal length")
-    if not (np.isfinite(v).all() and np.isfinite(w).all()) or np.any(w <= 0.0):
-        raise ValueError("values must be finite and weights must be positive")
-    w_norm = w / np.sum(w)
-
-    if mode == "mean":
-        return float(np.dot(w_norm, v))
-    if mode == "worst_case":
-        return float(np.max(v) if minimize else np.min(v))
-    if mode == "mean_std":
-        beta = _finite_number(risk_beta, "risk_beta")
-        if beta < 0.0:
-            raise ValueError("risk_beta must be non-negative")
-        mean = float(np.dot(w_norm, v))
-        std = float(np.sqrt(np.dot(w_norm, (v - mean) ** 2)))
-        return mean + beta * std if minimize else mean - beta * std
-
-    alpha = _finite_number(cvar_alpha, "cvar_alpha")
-    if not 0.0 <= alpha < 1.0:
-        raise ValueError("cvar_alpha must lie in [0, 1)")
-    if minimize:
-        return _weighted_cvar_upper(v, w_norm, alpha)
-    return -_weighted_cvar_upper(-v, w_norm, alpha)
-
-
-class MultiConditionEvaluator:
-    """Wrap a condition-aware simulation callback as a robust multi-regime evaluator."""
-
-    def __init__(
-        self,
-        fn: ConditionEvaluatorFn,
-        conditions: Sequence[EvaluationCondition],
-        objectives: Sequence[ObjectiveSpec],
-        *,
-        aggregation: AggregationKind = "mean",
-        risk_beta: float = 1.0,
-        cvar_alpha: float = 0.5,
-        clamp_to_bounds: bool = True,
-    ) -> None:
-        if not conditions:
-            raise ValueError("MultiConditionEvaluator requires at least one condition")
-        if not objectives:
-            raise ValueError("MultiConditionEvaluator requires at least one ObjectiveSpec")
-        ids = [c.condition_id for c in conditions]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Duplicate condition_id in conditions")
-        if aggregation not in _VALID_AGGREGATIONS:
-            raise ValueError(f"Unknown aggregation {aggregation!r}")
-
-        self.fn = fn
-        self.conditions = tuple(conditions)
-        self.objectives = tuple(objectives)
-        self.aggregation = aggregation
-        self.risk_beta = _finite_number(risk_beta, "risk_beta")
-        self.cvar_alpha = _finite_number(cvar_alpha, "cvar_alpha")
-        self.clamp_to_bounds = bool(clamp_to_bounds)
-        self.history: List[Dict[str, Any]] = []
-
-    def __call__(self, parameters: Mapping[str, float]) -> Dict[str, float]:
-        per_cond: Dict[str, Dict[str, float]] = {}
-        weights = [c.weight for c in self.conditions]
-        by_obj: Dict[str, List[float]] = {o.key: [] for o in self.objectives}
-
-        for cond in self.conditions:
-            raw = self.fn(dict(parameters), cond)
-            clean_cond: Dict[str, float] = {}
-            for obj in self.objectives:
-                if obj.key not in raw:
-                    raise KeyError(f"Condition {cond.condition_id!r} omitted objective {obj.key!r}")
-                val = _finite_number(raw[obj.key], f"{cond.condition_id}.{obj.key}")
-                clean_cond[obj.key] = val
-                by_obj[obj.key].append(val)
-            per_cond[cond.condition_id] = clean_cond
-
-        aggregated: Dict[str, float] = {}
-        for obj in self.objectives:
-            agg = aggregate_condition_values(
-                by_obj[obj.key],
-                weights,
-                minimize=obj.minimize,
-                mode=self.aggregation,
-                risk_beta=self.risk_beta,
-                cvar_alpha=self.cvar_alpha,
-            )
-            if self.clamp_to_bounds:
-                agg = min(obj.high, max(obj.low, agg))
-            aggregated[obj.key] = agg
-
-        self.history.append(
-            {
-                "parameters": dict(parameters),
-                "per_condition": per_cond,
-                "aggregated": dict(aggregated),
-            }
-        )
-        return aggregated
 
 
 def select_diverse_pareto_designs(
     result: StudyResult,
-    objectives: Sequence[ObjectiveSpec],
+    objectives: Sequence[Objective],
     *,
     k: int = 3,
 ) -> Tuple[TrialRecord, ...]:
@@ -334,7 +151,7 @@ def _spearman_corr(x: np.ndarray, y: np.ndarray) -> float:
 def _kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
     n = len(x)
     if n < 2:
-        return 1.0
+        return 0.0
     concordant = 0
     discordant = 0
     ties_x = 0
@@ -354,13 +171,14 @@ def _kendall_tau(x: np.ndarray, y: np.ndarray) -> float:
             else:
                 discordant += 1
     denom = math.sqrt((concordant + discordant + ties_x) * (concordant + discordant + ties_y))
-    return 1.0 if denom <= 1e-12 else float((concordant - discordant) / denom)
+    # No agreement can be shown when one side has the same value everywhere.
+    return 0.0 if denom <= 1e-12 else float((concordant - discordant) / denom)
 
 
 def summarize_parameter_tradeoffs(
     result: StudyResult,
-    parameters: Sequence[ParameterSpec],
-    objectives: Sequence[ObjectiveSpec],
+    parameters: Sequence[Parameter],
+    objectives: Sequence[Objective],
 ) -> Dict[str, Dict[str, Dict[str, float]]]:
     """Compute Spearman rank correlation and normalized linear slope for each parameter-objective pair."""
     if len(result.trials) < 2:
@@ -412,14 +230,14 @@ class SimToRealCalibrator:
 
     def __init__(
         self,
-        parameters: Sequence[ParameterSpec],
-        objectives: Sequence[ObjectiveSpec],
+        parameters: Sequence[Parameter],
+        objectives: Sequence[Objective],
         *,
         ridge_lambda: float = 0.25,
     ) -> None:
-        if not parameters or not objectives:
-            raise ValueError("parameters and objectives must be non-empty")
-        lam = _finite_number(ridge_lambda, "ridge_lambda")
+        check_space(parameters, "parameters")
+        check_space(objectives, "objectives")
+        lam = finite_number(ridge_lambda, "ridge_lambda")
         if lam <= 0.0:
             raise ValueError("ridge_lambda must be positive")
         self.parameters = tuple(parameters)
@@ -527,7 +345,7 @@ class SimToRealCalibrator:
         x_norm = self._normalize_params(parameters)
         corrected: Dict[str, float] = {}
         for obj in self.objectives:
-            y_s = _finite_number(sim_objectives[obj.key], obj.key)
+            y_s = finite_number(sim_objectives[obj.key], obj.key)
             span = max(obj.high - obj.low, 1e-12)
             y_s_norm = (y_s - obj.low) / span
             feat = np.concatenate(([1.0, y_s_norm], x_norm))
@@ -539,11 +357,11 @@ class SimToRealCalibrator:
 
     def wrap_evaluator(
         self,
-        sim_evaluator: EvaluatorFn,
+        sim_evaluator: Evaluator,
         *,
         clamp_to_bounds: bool = True,
-    ) -> EvaluatorFn:
-        """Return a recalibrated ``EvaluatorFn`` wrapping ``sim_evaluator``."""
+    ) -> Evaluator:
+        """Return a recalibrated ``Evaluator`` wrapping ``sim_evaluator``."""
         if not self._weights:
             raise RuntimeError("Call fit() before wrap_evaluator()")
 

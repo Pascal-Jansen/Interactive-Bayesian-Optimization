@@ -187,6 +187,8 @@ shows which one fits your study.
   parameters and objectives.
 - **Stopping early:** a front end can stop a study at any time, and every completed evaluation stays logged. Unity can
   also stop after two perfect ratings in a row.
+- **Simulated trials (Python):** a simulation can evaluate the first designs before the participant, or evaluate each
+  design under several conditions. See the [Python client](Python/README.md#simulated-trials).
 - **Several studies at once:** each study runs in its own backend process on its own port.
 - **Reproducibility:** a fixed random seed; BO and MOBO runs also record the model library, package versions and seed.
 - **Unity study flow:** the next design starts with a button, from your own code or automatically after a delay. An
