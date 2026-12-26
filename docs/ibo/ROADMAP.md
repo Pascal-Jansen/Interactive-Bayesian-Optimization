@@ -57,6 +57,7 @@ docs/           architecture, validation, guides
 | Pairwise choice ("A or B?") | Preferential BO (BoTorch `PairwiseGP`): new |
 | Direct manipulation (slider along a proposed line) | Sequential line search (Koyama et al., SIGGRAPH 2017): new |
 | Participant's own choice (refuse, change, go back) | BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
+| Settings that a participant takes to another system | Approved file with values and limits: available in the Python client; Unity and Unreal: new |
 | Designer steering (lock, propose) | User-steered BO: new |
 | Comfort and performance limits | Constrained BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
 | Safety limits that hold in every trial | Safe BO: new |

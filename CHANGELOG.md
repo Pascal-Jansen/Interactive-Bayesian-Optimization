@@ -13,6 +13,7 @@ Release notes for versions before 1.5.0 are available on the [GitHub releases pa
 - BO and MOBO with BoTorch: limits on outcomes, such as at most two errors. The optimizer prefers designs that are likely to keep them; `IsBest`, `IsPareto` and the progress value only count designs within the limits. A limited outcome can be an objective or a further measure that is not optimized.
 - BO and MOBO with BoTorch: participants can refuse a design, change it before they rate it, or go back to an earlier one. A refusal costs no trial. The optimizer learns from the settings in use and avoids designs like the refused ones. `PersonChoices.csv` logs each of these choices.
 - Both are available in the protocol (`limits`, `refuse`, `parameters` in `objectives`, `supports`) and in the Python client (`Limit`, `client.refuse()`, `client.report(..., used=...)`). Unity and Unreal do not send them yet. Studies without them run as before.
+- Python client: participants can take their settings to another system. `Preferences` writes a page on which they read what iBO learned, correct it, set limits and save the settings that they choose. The next study starts from the saved file and stays within these limits (`run_study(..., start=...)`). The file format is in `protocol/README.md`. `Parameter` has a `label` and a `unit` for the page.
 
 ## [2.1.0] - 2026-12-25
 

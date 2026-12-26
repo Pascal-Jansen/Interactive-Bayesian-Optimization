@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<!-- Filled by Preferences.write_page(). To translate: copy, set lang, and change the texts of <title> and <main>. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your settings</title>
+<style>
+  :root { color-scheme: light dark; font: 1.125rem/1.5 system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 38rem; padding: 1rem; }
+  fieldset { border: 1px solid; border-radius: .5rem; margin: 1.5rem 0; min-width: 0; padding: 0 1rem 1rem; }
+  fieldset fieldset { border: 0; margin: 0; padding: 0; }
+  legend { font-size: 1.25rem; font-weight: 600; padding: 0 .25rem; }
+  label { display: block; margin-top: 1rem; }
+  input, button { font: inherit; min-height: 2.75rem; }
+  input[inputmode] { box-sizing: border-box; display: block; width: 100%; }
+  input[type=checkbox] { height: 1.5rem; min-height: 0; vertical-align: -.3rem; width: 1.5rem; }
+  button { padding: 0 1.5rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Your settings</h1>
+  <p>The system learned these settings from your ratings. You decide which of them you take to another system.</p>
+  <ul>
+    <li>The file holds only the settings that you choose. It holds no name and no ratings.</li>
+    <li>Settings can say something about you, for example about your sight or hearing.</li>
+    <li>You can change a setting. You can also set limits for the other system.</li>
+  </ul>
+  <form>
+    <template>
+      <fieldset>
+        <legend></legend>
+        <p>Current: <b></b></p>
+        <label><input type="checkbox" name="share"> Take this setting with me</label>
+        <fieldset role="presentation" disabled hidden>
+          <label>Setting <span></span><input name="value" inputmode="decimal" autocomplete="off"></label>
+          <label>Never below, optional <span></span><input name="min" inputmode="decimal" autocomplete="off"></label>
+          <label>Never above, optional <span></span><input name="max" inputmode="decimal" autocomplete="off"></label>
+          <p class="error" hidden>Enter a number. The setting has to be within your limits.</p>
+        </fieldset>
+      </fieldset>
+    </template>
+    <button>Save my settings</button>
+    <p role="status" data-saved="Saved in my-settings.json:" data-empty="Choose at least one setting."></p>
+  </form>
+</main>
+<script type="application/json">{{settings}}</script>
+<script>
+  const form = document.querySelector("form");
+  const status = document.querySelector("[role=status]");
+  // Text fields, because screen readers read an empty number field as 0. Both 3.5 and 3,5 are numbers.
+  const number = input => input.value.trim() === "" ? undefined : Number(input.value.replace(",", "."));
+  const rows = JSON.parse(document.querySelector("[type='application/json']").textContent).map((setting, i) => {
+    const row = form.querySelector("template").content.firstElementChild.cloneNode(true);
+    const { share, value, min, max } = row.elements;
+    const details = row.querySelector("fieldset");
+    const error = row.querySelector(".error");
+    error.id = `error-${i}`;
+    row.querySelector("legend").textContent = setting.label || setting.key;
+    row.querySelector("b").textContent = `${setting.value} ${setting.unit || ""}`;
+    row.querySelectorAll("span").forEach(span => { span.textContent = setting.unit ? `(${setting.unit})` : ""; });
+    value.value = setting.value;
+    min.value = setting.min ?? "";
+    max.value = setting.max ?? "";
+    share.addEventListener("change", () => { details.hidden = details.disabled = !share.checked; });
+    form.querySelector("button").before(row);
+
+    const showError = () => {
+      const [v, low = -Infinity, high = Infinity] = [value, min, max].map(number);
+      const wrong = Number.isNaN(low) ? min : Number.isNaN(high) ? max : Number.isFinite(v) && v >= low && v <= high ? null : value;
+      error.hidden = !wrong;
+      for (const input of [value, min, max]) {
+        input.setAttribute("aria-invalid", input === wrong);
+        input.setAttribute("aria-describedby", input === wrong ? error.id : "");
+      }
+      return wrong;
+    };
+    return { setting, share, value, min, max, showError };
+  });
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const chosen = rows.filter(row => row.share.checked);
+    if (!chosen.length) {
+      status.textContent = status.dataset.empty;
+      return;
+    }
+    const wrong = chosen.map(row => row.showError()).find(Boolean);
+    if (wrong) {
+      status.textContent = "";
+      wrong.focus();
+      return;
+    }
+    const settings = chosen.map(({ setting, value, min, max }) => ({
+      key: setting.key, label: setting.label, unit: setting.unit, value: number(value), min: number(min), max: number(max),
+      origin: number(value) === setting.value ? setting.origin : "chosen",
+    }));
+    const file = { format: "ibo-preferences", version: 1, approved: new Date().toISOString().slice(0, 10), settings };
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2) + "\n"], { type: "application/json" }));
+    link.download = "my-settings.json";
+    link.click();
+    const names = settings.map(s => `${s.label || s.key} ${s.value} ${s.unit || ""}`.trim()).join(", ");
+    status.textContent = `${new Date().toLocaleTimeString()}: ${status.dataset.saved} ${names}`;
+  });
+</script>
+</body>
+</html>

@@ -12,13 +12,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 
 _CORE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE_DIR not in sys.path:
     sys.path.insert(0, _CORE_DIR)
 
 from interactive_bo import (  # noqa: E402
-    IboClient, Limit, Objective, Parameter, Study, launch_server, run_sim_warmstarted_study, run_study,
+    IboClient, Limit, Objective, Parameter, Preferences, Study, launch_server, run_sim_warmstarted_study, run_study,
 )
 from interactive_bo.demo import STUDY_OBJECTIVES, STUDY_PARAMETERS, simulated_participant  # noqa: E402
 
@@ -135,6 +136,36 @@ class EndToEndTests(unittest.TestCase):
                 flagged = [row for row in rows if row["IsBest" if n_objectives == 1 else "IsPareto"] == "TRUE"]
                 self.assertTrue(flagged, output)
                 self.assertTrue(all(float(row["errors"]) <= 6 for row in flagged), flagged)
+
+    def test_a_person_takes_settings_to_a_second_study(self):
+        def rate(x):
+            return {"comfort": 7 - abs(x["volume"] - 60) / 10}
+
+        studies = [Study([Parameter("volume", low, high, unit="dB")], [Objective("comfort", 0, 7)], sampling_iterations=sampling,
+                         optimization_iterations=3, user_id="e2e", condition_id=condition, config={"rawSamples": 64, "numRestarts": 2})
+                   for low, high, sampling, condition in ((40, 80, 3, "first"), (30, 100, 1, "second"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            def run(study, **options):
+                with launch_server(python=PYTHON, log_root=tmp, ready_timeout=300) as server:
+                    history = run_study(study, rate, port=server.port, timeout=600, **options)
+                    self.assertEqual(server.wait(timeout=120), 0, "\n".join(server.output))
+                return history, pathlib.Path(tmp) / "e2e" / study.condition_id / "run"
+
+            history, folder = run(studies[0])
+            learned = Preferences.from_log(studies[0], folder)
+            best = max(history, key=lambda h: h["objectives"]["comfort"])["parameters"]["volume"]
+            self.assertAlmostEqual(learned.settings[0].value, best, delta=0.05)
+
+            approved = Preferences((replace(learned.settings[0], maximum=learned.settings[0].value + 5),), "2026-12-26")
+            approved.save(pathlib.Path(tmp) / "my-settings.json")
+            own = Preferences.load(pathlib.Path(tmp) / "my-settings.json")
+            study = own.limit(studies[1])
+            history, folder = run(study, start=own.start(study))
+            self.assertEqual(len(history), 4)
+            self.assertEqual(history[0]["parameters"], {"volume": own.settings[0].value})
+            self.assertLessEqual(max(h["parameters"]["volume"] for h in history), own.settings[0].maximum)
+            with open(folder / "ObservationsPerEvaluation.csv", newline="", encoding="utf-8") as f:
+                self.assertEqual(float(next(csv.DictReader(f, delimiter=";"))["volume"]), own.settings[0].value)
 
     def test_stopping_early_keeps_the_last_reported_trial(self):
         study = Study(STUDY_PARAMETERS, STUDY_OBJECTIVES, sampling_iterations=3, optimization_iterations=2,

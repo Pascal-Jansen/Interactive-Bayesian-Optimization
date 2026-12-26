@@ -40,6 +40,7 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
 - `Study(..., kernel_preset="matern32_iso")` and `Parameter("size", 0, 1, gated_by="opacity")` set the kernel preset and
   dependent parameters ([manual 8.17](../docs/unity-manual.md#817-kernel-presets-and-dependent-parameters)).
 - A participant can refuse or change a design, and outcomes can have limits ([below](#limits-and-the-participants-own-choice)).
+- A participant can take the learned settings to another study ([below](#settings-that-a-participant-takes-along)).
 - `run_study(study, evaluate, port=...)` runs the whole loop with a function.
 - The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`; CABOP adds
   `CABOP/single/` or `CABOP/multi/` before `run/`), in the same format as the Unity integration.
@@ -82,6 +83,39 @@ study = Study(
   back to an earlier design, show that design and report all its settings as `used`. iBO learns from the settings in use.
 - Refusals and changed settings are logged in `PersonChoices.csv`, with the proposed and the used settings.
   `ObservationsPerEvaluation.csv` holds the used settings, and `IsBest` and `IsPareto` only mark designs within the limits.
+
+## Settings that a participant takes along
+
+After a study, participants can take their settings to another system. They read what iBO learned, correct it, set limits
+and save a file with the settings that they choose. The next study starts from these settings and stays within the limits.
+
+```python
+from interactive_bo import Parameter, Preferences
+
+# First system: write the page and open it for the participant.
+study = Study(parameters=[Parameter("volume", 40, 80, label="Volume of the voice", unit="dB")], ...)
+Preferences.from_log(study, "LogData/P01/A/run").write_page("P01.html")
+
+# Second system: read the file that the participant saved.
+own = Preferences.load("my-settings.json")
+study = own.limit(second_study)
+history = run_study(study, run_trial_with_participant, port=server.port, start=own.start(study))
+```
+
+- `from_log` takes the design that Unity's final design round would show
+  ([manual 8.10.8](../docs/unity-manual.md#8108-final-design-round-optional)). It also reads the logs of Unity and
+  Unreal, if `study` has the same parameters and objectives.
+- The page works without a server or a network, with a keyboard and with a screen reader. No setting is chosen in advance.
+  For another language, translate a copy of `interactive_bo/preferences.html` and pass it as `template=`.
+- The participant's limits cut the ranges of the parameters. Unlike a `Limit`, they therefore hold in every trial.
+- Both systems need the same key and unit for a setting. `load(..., names={"volume": "voice_volume"})` renames a key.
+  iBO converts no units and refuses a file with another unit. The
+  [GPII Common Terms](https://remexlabs.github.io/GTx_HDM1.2aX/gpii-common-terms) define names and units for common
+  settings, such as `speechRate` in words per minute.
+- The [file](../protocol/README.md#preferences-file) holds one approved value for each setting, and no name, ID or
+  rating. A warm start carries over all ratings instead, and needs the same parameters.
+- The first trial with `start` needs `backend="botorch"`. In your own loop, show the settings in the first trial and
+  report them: `client.report(values, used=own.start(study))`.
 
 ## Simulated trials
 

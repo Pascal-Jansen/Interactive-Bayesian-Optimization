@@ -27,3 +27,6 @@ ibo = "interactive_bo.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["interactive_bo*"]
+
+[tool.setuptools.package-data]
+interactive_bo = ["preferences.html"]
