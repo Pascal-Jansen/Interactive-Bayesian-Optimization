@@ -17,6 +17,9 @@ Release notes for versions before 1.5.0 are available on the [GitHub releases pa
 - Python client: participants can answer on a web page, on their own phone or computer and with their own screen reader. They start each design, can change or skip it, and answer the questions (`run_page_study`, `Question`). Your own page, such as a jsPsych experiment, can use the same connection.
 - Python client: participants can choose between two versions on the same page (`run_pair_study`) instead of rating one. They can also answer "No difference" or "I cannot decide", and the optimizer learns from both (`observe_tie` and `skip_pair` of `PreferentialPairwiseOptimizer`).
 
+### Fixed
+- Python client: leaving `launch_server(...)` right after a very short session no longer stops the server before it has saved its logs.
+
 ## [2.1.0] - 2026-12-25
 
 ### Changed

@@ -89,6 +89,20 @@ class LaunchTests(unittest.TestCase):
                 self.assertEqual(server.process.returncode, 0)
                 self.assertEqual(server.output[-1], "logs saved")
 
+    def test_leaving_the_block_waits_although_the_output_is_read_late(self):
+        """On a busy computer, a short session can end before its "Connected by" line was read."""
+        self.write_server(FAKE_SERVER)
+        console = mock.Mock()
+        console.write.side_effect = lambda text: time.sleep(0.4) if text.startswith("Connected by") else None
+        with mock.patch.object(sys, "stdout", console):
+            with launch_server(backend_dir=self.backend_dir, log_root=self.root / "logs", ready_timeout=30, echo=True) as server:
+                with IboClient(port=server.port, timeout=10) as client:
+                    client.start({"type": "init"})
+                    client.next_design()
+                    client.stop("participant left")
+        self.assertEqual(server.process.returncode, 0)
+        self.assertEqual(server.output[-1], "logs saved")
+
     def test_leaving_the_block_ends_an_unused_server_at_once(self):
         self.write_server(FAKE_SERVER)
         begin = time.monotonic()

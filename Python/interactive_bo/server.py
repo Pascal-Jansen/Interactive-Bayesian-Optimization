@@ -61,7 +61,7 @@ class ServerProcess:
         self.output = collections.deque(maxlen=200)  # last lines of the server's console output
         self._ready = threading.Event()
         self._seen_ready = False
-        self._seen_client = False
+        self._client_seen = threading.Event()
         self._reader = threading.Thread(target=self._read_output, daemon=True)
         self._reader.start()
 
@@ -78,7 +78,7 @@ class ServerProcess:
                 self._seen_ready = True
                 self._ready.set()
             elif line.startswith(CONNECTED_PREFIX):
-                self._seen_client = True
+                self._client_seen.set()
         self.process.stdout.close()
         self._ready.set()  # the process ended: wake wait_ready()
 
@@ -118,7 +118,8 @@ class ServerProcess:
         return self
 
     def __exit__(self, *exc) -> None:
-        if self._seen_client:
+        # The reader thread can lag behind the client: a session may be over before its "Connected by" line was read.
+        if self._client_seen.wait(timeout=1.0):
             try:
                 self.process.wait(timeout=10.0)
             except subprocess.TimeoutExpired:
