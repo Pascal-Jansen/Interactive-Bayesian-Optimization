@@ -46,17 +46,19 @@ docs/           architecture, validation, guides
      (`Unity/Assets/iBO-QuestionnaireToolkit/Third-Party Notices.txt`).
 3. **Unreal: largely done** by Mark's plugin (built and tested with Unreal Engine 5.8 on Windows).
    Open: macOS and Linux validation; optionally start `ibo_server.py` from the launcher.
-4. **Web client.** Browsers cannot open TCP sockets: a WebSocket transport (protocol v2) or a small
-   bridge, a TypeScript client, and a jsPsych plugin for online studies.
+4. **Web client: started.** Browsers cannot open TCP sockets. The Python client has a small bridge with a page for the
+   participant's answers (`run_page_study`). Open: a TypeScript client and a jsPsych plugin for online studies, and a
+   WebSocket transport (protocol v2).
 5. **Human-in-the-loop methods.**
 
 | Feedback | Optimizer |
 |---|---|
 | Ratings and questionnaires (explicit) | Single- and multi-objective BO, cost-aware (CABOP), drifting objectives (DBO), contextual (LCE-M), transfer (MetaTAF): available |
 | Behavior, telemetry, physiology (implicit) | Same as above: available |
-| Pairwise choice ("A or B?") | Preferential BO (BoTorch `PairwiseGP`): new |
+| Pairwise choice ("A or B?") | Preferential BO (BoTorch `PairwiseGP`): available in the Python client, with a page for the participant; protocol, Unity and Unreal: new |
 | Direct manipulation (slider along a proposed line) | Sequential line search (Koyama et al., SIGGRAPH 2017): new |
 | Participant's own choice (refuse, change, go back) | BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
+| Settings that a participant takes to another system | Approved file with values and limits: available in the Python client; Unity and Unreal: new |
 | Designer steering (lock, propose) | User-steered BO: new |
 | Comfort and performance limits | Constrained BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
 | Safety limits that hold in every trial | Safe BO: new |

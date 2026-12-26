@@ -79,7 +79,10 @@ class ProtocolError(RuntimeError):
 
 @dataclass(frozen=True)
 class Parameter:
-    """A design parameter the optimizer may set, within [low, high] in your own units."""
+    """A design parameter the optimizer may set, within [low, high] in your own units.
+
+    ``label`` and ``unit`` are for people (see ``Preferences``); the server does not get them.
+    """
 
     key: str
     low: float
@@ -88,6 +91,8 @@ class Parameter:
     gate_threshold: float = 0.0
     gate_neutral: float = 0.0
     gate_sharpness: float = 0.0
+    label: str = ""
+    unit: str = ""
 
     def to_message(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -450,7 +455,7 @@ class IboClient:
                                      "range in the study, or limit the value if that is how you want to count it.")
         message: Dict[str, Any] = {"type": "objectives", "values": cleaned}
         if used:
-            self._require("parameters", "learn from settings that the person changed")
+            self.require("parameters", "learn from settings that the person changed")
             message["parameters"] = _finite_numbers("Parameter", used)
             for key, number in message["parameters"].items():
                 low, high = self._parameter_ranges.get(key, (math.nan, math.nan))
@@ -464,7 +469,7 @@ class IboClient:
         """Tell the server that the person does not want the current design; next_design() returns another one."""
         if not self._awaiting_report:
             raise RuntimeError("There is no design to refuse: call next_design() first.")
-        self._require("refuse", "replace a refused design")
+        self.require("refuse", "replace a refused design")
         self._send({"type": "refuse", "reason": reason})
         self._awaiting_report = False
 
@@ -482,8 +487,13 @@ class IboClient:
         """End the study early; every completed evaluation stays logged."""
         self._send({"type": "stop", "reason": reason})
 
-    def _require(self, feature: str, purpose: str) -> None:
-        if feature not in self._supports:
+    def supports(self, feature: str) -> bool:
+        """Whether the server offers an optional feature, such as "refuse". Known once the first design has arrived."""
+        return feature in self._supports
+
+    def require(self, feature: str, purpose: str) -> None:
+        """Raise a RuntimeError if the server does not offer the feature."""
+        if not self.supports(feature):
             raise RuntimeError(f"This iBO server cannot {purpose}. Update it and use the backend 'botorch'.")
 
     # -- framing -----------------------------------------------------------------------------
@@ -535,13 +545,19 @@ def _finite_numbers(kind: str, values: Mapping[str, float]) -> Dict[str, float]:
 
 
 def run_study(study: Study, evaluate: Callable[[Dict[str, float]], Mapping[str, float]],
-              host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, **client_options) -> List[Dict[str, Any]]:
-    """Run a whole study with ``evaluate(parameter values) -> objective values``; returns the history."""
+              host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, start: Optional[Mapping[str, float]] = None,
+              **client_options) -> List[Dict[str, Any]]:
+    """Run a whole study with ``evaluate(parameter values) -> objective values``; returns the history.
+
+    ``start`` holds settings that the first trial shows instead of the proposed ones, such as ``Preferences.start()``.
+    """
     history = []
     with IboClient(host, port, **client_options) as client:
         client.start(study)
         while (design := client.next_design()) is not None:
-            objectives = dict(evaluate(dict(design.values)))
-            client.report(objectives)
-            history.append({"iteration": design.iteration, "parameters": design.values, "objectives": objectives})
+            used = {} if history else dict(start or {})
+            settings = {**design.values, **used}
+            objectives = dict(evaluate(dict(settings)))
+            client.report(objectives, used=used)
+            history.append({"iteration": design.iteration, "parameters": settings, "objectives": objectives})
     return history

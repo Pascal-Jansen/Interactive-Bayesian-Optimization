@@ -146,6 +146,28 @@ computes a design applies to the design after it. The server lists `goal` in `su
 | `coverage` | `value` (number) | Hypervolume of the observed designs (several objectives) or best objective value (one) |
 | `optimization_finished` | | No further designs; the server closes the connection |
 
+## Preferences file
+
+With this file a person takes approved settings from one system to another. It is no protocol message, and other programs
+can read and write it as well. The schema is [`ibo-preferences-v1.schema.json`](ibo-preferences-v1.schema.json).
+
+```json
+{
+  "format": "ibo-preferences",
+  "version": 1,
+  "approved": "2026-12-26",
+  "settings": [
+    {"key": "volume", "label": "Volume of the voice", "unit": "dB", "value": 58, "max": 70, "origin": "chosen"},
+    {"key": "lead", "label": "Time between message and start", "unit": "s", "value": 3.5, "origin": "learned"}
+  ]
+}
+```
+
+- Write only settings that the person approved, and nothing else about them.
+- `min` and `max` are the person's own limits. Never show a value beyond them.
+- Match settings by `key` and `unit`. Ignore keys that your system does not know, and never apply a value in another unit.
+- `origin` says whether the value was learned from the person's ratings or set by the person.
+
 ## Errors and timeouts
 
 Version 1 has no error message. A server that cannot run the study prints the reason to its console

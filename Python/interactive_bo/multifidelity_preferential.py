@@ -407,6 +407,8 @@ class PreferentialPairwiseOptimizer:
         )
         self._points_unit: List[np.ndarray] = []
         self._comparisons: List[Tuple[int, int]] = []
+        self._ties: List[Tuple[int, int]] = []
+        self._skipped: List[np.ndarray] = []
         self._fitted: Optional[Tuple[int, Any]] = None  # number of comparisons and their BoTorch model
 
     def _to_unit(self, params: Mapping[str, float]) -> np.ndarray:
@@ -437,10 +439,27 @@ class PreferentialPairwiseOptimizer:
         rejected: Mapping[str, float],
     ) -> None:
         """Record that a participant preferred ``preferred`` over ``rejected``."""
-        winner, loser = self._to_unit(preferred), self._to_unit(rejected)
-        if float(np.linalg.norm(winner - loser)) <= 1e-9:
-            raise ValueError("preferred and rejected designs must be distinct")
-        self._comparisons.append((self._register_point(winner), self._register_point(loser)))
+        self._comparisons.append(self._register_pair(preferred, rejected))
+
+    def observe_tie(self, first: Mapping[str, float], second: Mapping[str, float]) -> None:
+        """Record that both designs are equally good for a participant: one vote for each."""
+        a, b = self._register_pair(first, second)
+        self._ties += [(a, b), (b, a)]
+
+    def skip_pair(self, first: Mapping[str, float], second: Mapping[str, float]) -> None:
+        """Record that a participant cannot decide. The model learns nothing, and similar pairs are not proposed again."""
+        self._skipped.append(np.stack([self._to_unit(first), self._to_unit(second)]))
+
+    def _register_pair(self, first: Mapping[str, float], second: Mapping[str, float]) -> Tuple[int, int]:
+        a, b = self._to_unit(first), self._to_unit(second)
+        if float(np.linalg.norm(a - b)) <= 1e-9:
+            raise ValueError("The two designs must be distinct")
+        return self._register_point(a), self._register_point(b)
+
+    def _was_skipped(self, xa: np.ndarray, xb: np.ndarray) -> bool:
+        """Whether both designs are within a tenth of the range of a skipped pair, in either order."""
+        pair = np.stack([xa, xb])
+        return any(min(np.abs(pair - s).max(), np.abs(pair[::-1] - s).max()) < 0.1 for s in self._skipped)
 
     def _rbf_kernel(self, xa: np.ndarray, xb: np.ndarray) -> np.ndarray:
         ls = 0.30 * math.sqrt(float(max(len(self.parameters), 1)))
@@ -466,7 +485,7 @@ class PreferentialPairwiseOptimizer:
         for _ in range(25):
             grad = -k_inv @ f
             hess = k_inv.copy()
-            for w, l in self._comparisons:
+            for w, l in self._comparisons + self._ties:
                 z = (f[w] - f[l]) * scale
                 cdf = max(float(_norm_cdf(np.array([z]))[0]), 1e-9)
                 pdf = float(_norm_pdf(np.array([z]))[0])
@@ -485,7 +504,7 @@ class PreferentialPairwiseOptimizer:
 
         # Final precision W at mode f
         w_mat = np.zeros((n, n), dtype=np.float64)
-        for w, l in self._comparisons:
+        for w, l in self._comparisons + self._ties:
             z = (f[w] - f[l]) * scale
             cdf = max(float(_norm_cdf(np.array([z]))[0]), 1e-9)
             pdf = float(_norm_pdf(np.array([z]))[0])
@@ -508,19 +527,20 @@ class PreferentialPairwiseOptimizer:
 
     def _botorch_model(self) -> Any:
         """The BoTorch model of the current comparisons, fitted once per set of comparisons."""
-        if self._fitted is not None and self._fitted[0] == len(self._comparisons):
+        observed = len(self._comparisons) + len(self._ties)
+        if self._fitted is not None and self._fitted[0] == observed:
             return self._fitted[1]
         import torch
         from botorch.fit import fit_gpytorch_mll
         from botorch.models.pairwise_gp import PairwiseGP, PairwiseLaplaceMarginalLogLikelihood
 
+        points = torch.tensor(np.vstack(self._points_unit), dtype=torch.double)
         with _seeded(self.seed):
-            model = PairwiseGP(
-                torch.tensor(np.vstack(self._points_unit), dtype=torch.double),
-                torch.tensor(self._comparisons, dtype=torch.long),
-            )
+            model = PairwiseGP(points, torch.tensor(self._comparisons, dtype=torch.long))
             fit_gpytorch_mll(PairwiseLaplaceMarginalLogLikelihood(model.likelihood, model))
-        self._fitted = (len(self._comparisons), model)
+            if self._ties:  # added after the fit, which would take opposite votes for noise and flatten the model
+                model.set_train_data(points, torch.tensor(self._comparisons + self._ties, dtype=torch.long))
+        self._fitted = (observed, model)
         return model
 
     def predict_utility(
@@ -576,16 +596,18 @@ class PreferentialPairwiseOptimizer:
 
                 model = self._botorch_model()
                 with _seeded(int(self.rng.integers(2**31))):
-                    pair, _ = optimize_acqf(
+                    pairs, values = optimize_acqf(
                         acq_function=AnalyticExpectedUtilityOfBestOption(pref_model=model),
                         bounds=torch.tensor([[0.0] * d, [1.0] * d], dtype=torch.double),
                         q=2,
                         num_restarts=4,
                         raw_samples=64,
+                        return_best_only=False,
                     )
-                p_np = pair.detach().cpu().numpy()
-                if float(np.linalg.norm(p_np[0] - p_np[1])) > 1e-5:
-                    return self._from_unit(p_np[0]), self._from_unit(p_np[1])
+                for i in values.argsort(descending=True):
+                    xa, xb = pairs[i].detach().cpu().numpy()
+                    if float(np.linalg.norm(xa - xb)) > 1e-5 and not self._was_skipped(xa, xb):
+                        return self._from_unit(xa), self._from_unit(xb)
             except Exception as error:
                 _warn_numpy_fallback(error)
 
@@ -603,7 +625,7 @@ class PreferentialPairwiseOptimizer:
         var_a = float(cov[anchor_idx, anchor_idx])
 
         for j in range(len(pool)):
-            if float(np.linalg.norm(pool[j] - pool[anchor_idx])) <= 1e-4:
+            if float(np.linalg.norm(pool[j] - pool[anchor_idx])) <= 1e-4 or self._was_skipped(pool[anchor_idx], pool[j]):
                 continue
             mu_b = float(means[j])
             var_b = float(cov[j, j])

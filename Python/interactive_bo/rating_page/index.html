@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<!-- Shown by run_page_study() and run_pair_study(). To translate: copy the folder, set lang, change the texts of <title>, <main> and <template>. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study</title>
+<style>
+  :root { color-scheme: light dark; font: 1.125rem/1.5 system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 38rem; padding: 1rem; }
+  fieldset { border: 1px solid; border-radius: .5rem; margin: 1.5rem 0; min-width: 0; padding: 0 1rem 1rem; }
+  legend { font-weight: 600; padding: 0 .25rem; }
+  label { display: block; margin-top: .5rem; }
+  input, button { font: inherit; min-height: 2.75rem; }
+  input:not([type=radio]) { box-sizing: border-box; display: block; width: 100%; }
+  input[type=radio] { height: 1.5rem; min-height: 0; vertical-align: -.3rem; width: 1.5rem; }
+  fieldset label { padding: .4rem 0; }
+  button { margin-top: 1rem; padding: 0 1.5rem; }
+  .error { font-weight: 600; }
+  .error:empty { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1 tabindex="-1">Please wait. The next version is being prepared.</h1>
+  <p role="status"></p>
+  <div id="trial" hidden>
+    <p id="how"></p>
+    <div id="starts"></div>
+    <p id="running" aria-hidden="true" hidden>It is running.</p>
+    <p id="caption"></p>
+    <div id="after" hidden>
+      <section id="change">
+        <h2 tabindex="-1">Change it, if you like</h2>
+        <button id="undo">Undo my changes</button>
+      </section>
+      <form id="questions" novalidate>
+        <h2 tabindex="-1">Please answer</h2>
+        <button>Send my answers</button>
+      </form>
+      <form id="refuse">
+        <h2>Skip it, if you do not want it</h2>
+        <label>Reason, optional <input name="reason" autocomplete="off"></label>
+        <button>Skip it and get another version</button>
+      </form>
+    </div>
+  </div>
+</main>
+<template id="texts">
+  <p id="next">Version {trial} of {trials}</p>
+  <p id="next-pair">Comparison {trial} of {trials}</p>
+  <p id="how-to">Press Start. The questions follow when it has ended.</p>
+  <p id="how-to-pair">Start both versions. The question follows when both have ended.</p>
+  <p id="first">Start {name}</p>
+  <p id="again">Repeat {name}</p>
+  <p id="finished">The study is finished. Thank you. You can close this page.</p>
+  <p id="ended">It has ended.</p>
+  <p id="changed">Press Repeat to try your changes. The questions follow.</p>
+  <p id="lost">There is no connection. The page keeps trying.</p>
+  <p id="range">Enter a number from {low} to {high}.</p>
+</template>
+<template id="choice"><fieldset><legend></legend><p class="error"></p></fieldset></template>
+<template id="number">
+  <fieldset><legend></legend><label><span></span> <input inputmode="decimal" autocomplete="off" required></label><p class="error"></p></fieldset>
+</template>
+<script>
+  const $ = selector => document.querySelector(selector);
+  const status = $("[role=status]");
+  const text = (id, values = {}) => $("#texts").content.getElementById(id).textContent.replace(/{(\w+)}/g, (_, key) => values[key]);
+  const heading = content => { document.title = $("h1").textContent = content; $("h1").focus(); };
+  const number = input => Number(input.value.trim().replace(",", ".") || NaN);  // both 3.5 and 3,5 are numbers
+  const round = value => Number(value.toPrecision(3));
+  const waiting = $("h1").textContent;
+  let trial, changes, busy;
+
+  // Asks iBO. "trial" is answered once the next version is ready, or once the running presentation has ended.
+  const ask = async (action, body) => {
+    for (;;) {
+      try {
+        const reply = await fetch(action, body && { method: "POST", body: JSON.stringify({ id: trial.id, ...body }) });
+        if (reply.status < 500) {
+          status.textContent = "";
+          return reply.ok ? reply.json() : {};  // 409: iBO already has the answer
+        }
+      } catch { /* no connection */ }
+      status.textContent = text("lost");
+      await new Promise(done => setTimeout(done, 2000));
+    }
+  };
+
+  // Presents a version, and returns when it has ended. Extend it if this page itself should present the versions:
+  // the settings are {...trial.settings, ...changes}, or trial.settings[version] if there are two to choose from.
+  const present = async version => {
+    $("#caption").textContent = (await ask("play", { changes, version })).caption;
+    trial = await ask("trial");
+  };
+
+  const nextTrial = async () => {
+    const isFirst = !trial;
+    trial = await ask("trial");
+    if (trial.finished) return heading(text("finished"));
+    if (isFirst) addFields();
+    document.querySelectorAll("form").forEach(form => form.reset());
+    setChanges(trial.changes);
+    $("#caption").textContent = "";
+    showQuestions();
+    $("#trial").hidden = false;
+    heading(text(trial.versions ? "next-pair" : "next", trial));
+  };
+
+  // Shows the questions once the version, or both versions, have been presented. Returns the button of one that has not.
+  const showQuestions = () => {
+    const shown = [trial.shown].flat();
+    $("#after").hidden = shown.includes(false);
+    $("#questions").hidden = false;
+    [...$("#starts").children].forEach((button, i) => {
+      button.textContent = text(shown[i] ? "again" : "first", { name: trial.versions?.[i] ?? "" }).trim();
+    });
+    return $("#starts").children[shown.indexOf(false)];
+  };
+
+  const setChanges = values => {
+    changes = { ...values };
+    document.querySelectorAll("[type=range]").forEach(input => {
+      input.value = changes[input.name] ?? trial.settings[input.name];
+      describe(input);
+    });
+  };
+  const describe = input => {
+    const value = `${round(Number(input.value))} ${input.dataset.unit}`.trim();
+    input.setAttribute("aria-valuetext", value);
+    input.previousElementSibling.textContent = value;
+  };
+
+  const addFields = () => {
+    $("#how").textContent = text(trial.versions ? "how-to-pair" : "how-to");
+    [trial.shown].flat().forEach((_, version) => {
+      const button = document.createElement("button");
+      button.addEventListener("click", () => start(version));
+      $("#starts").append(button, " ");
+    });
+    $("#refuse").hidden = !trial.refuse;
+    $("#change").hidden = !trial.change.length;
+    for (const { key, label, unit, low, high } of trial.change) {
+      const field = document.createElement("label");
+      field.append(`${label}: `, document.createElement("span"), Object.assign(document.createElement("input"),
+        { type: "range", name: key, min: low, max: high, step: "any" }));
+      field.firstElementChild.setAttribute("aria-hidden", true);
+      field.lastElementChild.dataset.unit = unit;
+      $("#undo").before(field);
+    }
+    trial.questions.forEach((question, i) => {
+      const { low, high } = question;
+      const isChoice = Number.isInteger(low) && Number.isInteger(high) && high - low <= 10;
+      const field = $(isChoice ? "#choice" : "#number").content.firstElementChild.cloneNode(true);
+      field.querySelector("legend").textContent = question.text;
+      const end = { [low]: question.low_label, [high]: question.high_label };
+      const named = value => question.answers?.[value] ?? (end[value] ? `${value} (${end[value]})` : value);
+      field.querySelector(".error").id = `error${i}`;
+      if (isChoice) {
+        for (let value = low; value <= high; value++) {
+          const option = document.createElement("label");
+          const input = Object.assign(document.createElement("input"), { type: "radio", name: `answer${i}`, value, required: true });
+          input.setAttribute("aria-describedby", `error${i}`);
+          option.append(input, ` ${named(value)}`);
+          field.append(option);
+        }
+      } else {
+        const input = field.querySelector("input");
+        input.name = `answer${i}`;
+        input.setAttribute("aria-describedby", `error${i}`);
+        field.querySelector("span").textContent = text("range", { low: named(low), high: named(high) });
+        const check = () => input.setCustomValidity(number(input) >= low && number(input) <= high ? "" : text("range", { low, high }));
+        input.addEventListener("input", check);
+      }
+      $("#questions button").before(field);
+    });
+  };
+
+  const start = async version => {
+    if (busy) return;
+    busy = true;
+    const first = $("#after").hidden;
+    $("#running").hidden = false;  // hidden from screen readers: their voice would cover the sound of a version
+    await present(version);
+    $("#running").hidden = true;
+    busy = false;
+    const other = showQuestions();
+    if (other) other.focus();
+    else if (first) $("#after > :not([hidden]) h2").focus();
+    else status.textContent = text("ended");
+  };
+
+  $("#change").addEventListener("input", ({ target }) => {
+    changes[target.name] = Number(target.value);
+    describe(target);
+    $("#questions").hidden = true;  // the answers have to be about the version that the participant knows
+    if (status.textContent !== text("changed")) status.textContent = text("changed");
+  });
+  $("#undo").addEventListener("click", () => {
+    setChanges({});
+    $("#questions").hidden = true;
+    status.textContent = text("changed");
+  });
+
+  // Shows the first missing or wrong answer, and moves there. Screen readers do not read the message of the browser.
+  const showError = form => {
+    const wrong = [...form.elements].find(field => !field.checkValidity());
+    form.querySelectorAll(".error").forEach(error => { error.textContent = ""; });
+    if (wrong) {
+      const error = wrong.closest("fieldset").querySelector(".error");
+      error.textContent = wrong.validationMessage;
+      wrong.focus();
+    }
+    return wrong;
+  };
+
+  const send = (id, action, body) => $(id).addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || showError(event.target)) return;
+    busy = true;
+    const content = body(event.target);
+    $("#trial").hidden = true;
+    heading(waiting);
+    await ask(action, content);
+    busy = false;
+    nextTrial();
+  });
+  send("#questions", "answer", form => ({ answers: trial.questions.map((_, i) => number(form.elements[`answer${i}`])) }));
+  send("#refuse", "refuse", form => ({ reason: form.elements.reason.value }));
+
+  nextTrial();
+</script>
+</body>
+</html>

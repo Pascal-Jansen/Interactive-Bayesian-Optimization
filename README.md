@@ -154,6 +154,8 @@ from this repository (the package is not on PyPI).
 - **Ratings** (explicit feedback): questionnaire answers, such as a usability score or a single preference rating.
   Several items that belong to one objective are averaged. In Unity, the optional QuestionnaireToolkit add-on shows
   questionnaires inside the scene, on desktop and in VR, and can mark a participant's previous answer as a subtle hint.
+  In Python, participants can answer on [a web page](Python/README.md#answers-on-a-web-page) on their own phone or
+  computer, with their own screen reader or magnification.
 - **Behavior** (implicit feedback): anything your system measures, such as task time, errors, accuracy or sensor and
   physiological signals. It is sent as an objective value, like a rating.
 - Ratings and behavior can be combined in one study, for example a rating to maximize and a task time to minimize.
