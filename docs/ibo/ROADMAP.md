@@ -55,7 +55,7 @@ docs/           architecture, validation, guides
 |---|---|
 | Ratings and questionnaires (explicit) | Single- and multi-objective BO, cost-aware (CABOP), drifting objectives (DBO), contextual (LCE-M), transfer (MetaTAF): available |
 | Behavior, telemetry, physiology (implicit) | Same as above: available |
-| Pairwise choice ("A or B?") | Preferential BO (BoTorch `PairwiseGP`): new |
+| Pairwise choice ("A or B?") | Preferential BO (BoTorch `PairwiseGP`): available in the Python client, with a page for the participant; protocol, Unity and Unreal: new |
 | Direct manipulation (slider along a proposed line) | Sequential line search (Koyama et al., SIGGRAPH 2017): new |
 | Participant's own choice (refuse, change, go back) | BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
 | Settings that a participant takes to another system | Approved file with values and limits: available in the Python client; Unity and Unreal: new |

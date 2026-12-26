@@ -151,6 +151,26 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
   Chromium. Test it with the devices of your participants before a study.
 - For another language, translate a copy of the folder `interactive_bo/rating_page` and pass it as `page=`.
 
+**A choice instead of a rating.** `run_pair_study` lets the participant start two versions and choose one of them, "No
+difference" or "I cannot decide". The optimizer learns from the choice and proposes the next pair. This needs NumPy
+(`python -m pip install "./Python[simulation]"`) and no iBO server:
+
+```python
+from interactive_bo import run_pair_study
+from interactive_bo.multifidelity_preferential import PreferentialPairwiseOptimizer
+
+optimizer = PreferentialPairwiseOptimizer(study.parameters)
+choices = run_pair_study(optimizer, show, trials=20, log="P01.csv", page_host="192.168.0.12")
+best = optimizer.best_design()
+```
+
+- `log` is a new CSV file with both versions and the choice of every trial. The order of the two versions is random.
+- "No difference" is one vote for each version. After "I cannot decide" the model learns nothing, and similar pairs are not
+  proposed again. We simulated 60 people who only notice large differences, with the BoTorch model and 20 choices each.
+  The final design lost 2.4% of the range between their worst and best design with "No difference", 6.5% with "I cannot
+  decide", and 9.7% if they had to guess.
+- `answers` holds the names of the versions and of the two other answers, for example in another language.
+
 **Your own page**, such as a jsPsych experiment, can replace it (`page="my-folder"`, with an `index.html`). It uses these
 addresses, relative to its own. `show` can be `None` if the page presents the designs itself.
 
@@ -160,6 +180,9 @@ addresses, relative to its own. `show` can be `None` if the page presents the de
 | `POST play` | `id`, `changes` (settings that the participant changed) | `caption`, before the presentation starts |
 | `POST answer` | `id`, `answers` (one number for each question, in their order) | `{}`, or status 409 if the trial has already been answered |
 | `POST refuse` | `id`, `reason` | as for `answer` |
+
+In a trial with two versions, `versions` holds their names, `settings` and `shown` have one entry for each of them, and
+`questions[0].answers` names the four answers, which the page sends as 0 to 3. `POST play` also needs `version` (0 or 1).
 
 ## Simulated trials
 
@@ -198,9 +221,10 @@ the spread (`mean_std`), or the mean of the worst share (`cvar`). It connects to
   `select_diverse_pareto_designs` picks a few different good designs; `summarize_parameter_tradeoffs` shows how each
   parameter relates to each objective. `StudyResult.from_history(history)` turns the history of a study into their input.
 - `interactive_bo.multifidelity_preferential`: `MultiFidelitySurrogateOptimizer` decides for each trial whether the
-  simulation or the participant is worth its cost; `PreferentialPairwiseOptimizer` learns from "A or B?" answers. Your
-  script calls them directly: they work without the iBO server, so your script also has to save the data. With torch
-  and BoTorch installed they use BoTorch's models, otherwise a simpler NumPy model.
+  simulation or the participant is worth its cost; `PreferentialPairwiseOptimizer` learns from "A or B?" answers
+  ([with a page for the participant](#answers-on-a-web-page)). Your script calls them directly: they work without the iBO
+  server, so your script also has to save the data. With torch and BoTorch installed they use BoTorch's models, otherwise
+  a simpler NumPy model.
 
 ## Command line
 
