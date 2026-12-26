@@ -150,6 +150,39 @@ class MultiFidelityAndPreferentialTests(unittest.TestCase):
             pairs.append([design["gain"] for design in pref.suggest_pair()])
         np.testing.assert_allclose(pairs, [pairs[0]] * len(pairs), atol=1e-6)
 
+    def test_equal_designs_get_a_similar_utility(self) -> None:
+        for backend in ("numpy", "botorch") if _botorch_pairwise_available() else ("numpy",):
+            with self.subTest(backend):
+                pref = PreferentialPairwiseOptimizer(self.params[:1], seed=1, backend=backend)
+                for good in (0.6, 0.8, 0.9):
+                    pref.observe_preference({"gain": good}, {"gain": 0.1})
+                pref.observe_preference({"gain": 0.6}, {"gain": 0.9})
+                designs = [{"gain": 0.1}, {"gain": 0.6}, {"gain": 0.9}]
+                bad, first, second = pref.predict_utility(designs)[0]
+                before = min(first, second) - bad
+                for _ in range(6):
+                    pref.observe_tie({"gain": 0.6}, {"gain": 0.9})
+                bad, first, second = pref.predict_utility(designs)[0]
+                self.assertLess(abs(first - second), 0.2 * (min(first, second) - bad))
+                self.assertGreater(min(first, second) - bad, before)  # the rejected design does not look better
+
+    def test_a_skipped_pair_teaches_nothing_and_does_not_come_back(self) -> None:
+        for backend in ("numpy", "botorch") if _botorch_pairwise_available() else ("numpy",):
+            with self.subTest(backend):
+                pref = PreferentialPairwiseOptimizer(self.params, seed=2, backend=backend)
+                pref.skip_pair(*pref.suggest_pair())  # possible before the first choice
+                pref.observe_preference({"gain": 0.8, "elevation": 0.1}, {"gain": 0.2, "elevation": -0.3})
+                before = pref.predict_utility([{"gain": 0.6, "elevation": 0.0}])
+                skipped = []
+                for _ in range(3):
+                    pair = pref.suggest_pair()
+                    for other in skipped:  # compared in both orders, as shares of the ranges
+                        for a in (pair, pair[::-1]):
+                            self.assertGreater(max(abs(x[k] - y[k]) for x, y in zip(a, other) for k in x), 0.099)
+                    pref.skip_pair(*pair)
+                    skipped.append(pair)
+                np.testing.assert_allclose(pref.predict_utility([{"gain": 0.6, "elevation": 0.0}]), before)
+
     def test_a_refused_comparison_leaves_no_trace(self) -> None:
         pref = PreferentialPairwiseOptimizer(self.params, backend="numpy")
         design = {"gain": 0.5, "elevation": 0.0}

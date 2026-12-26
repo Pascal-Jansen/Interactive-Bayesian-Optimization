@@ -15,6 +15,7 @@ Release notes for versions before 1.5.0 are available on the [GitHub releases pa
 - Both are available in the protocol (`limits`, `refuse`, `parameters` in `objectives`, `supports`) and in the Python client (`Limit`, `client.refuse()`, `client.report(..., used=...)`). Unity and Unreal do not send them yet. Studies without them run as before.
 - Python client: participants can take their settings to another system. `Preferences` writes a page on which they read what iBO learned, correct it, set limits and save the settings that they choose. The next study starts from the saved file and stays within these limits (`run_study(..., start=...)`). The file format is in `protocol/README.md`. `Parameter` has a `label` and a `unit` for the page.
 - Python client: participants can answer on a web page, on their own phone or computer and with their own screen reader. They start each design, can change or skip it, and answer the questions (`run_page_study`, `Question`). Your own page, such as a jsPsych experiment, can use the same connection.
+- Python client: participants can choose between two versions on the same page (`run_pair_study`) instead of rating one. They can also answer "No difference" or "I cannot decide", and the optimizer learns from both (`observe_tie` and `skip_pair` of `PreferentialPairwiseOptimizer`).
 
 ## [2.1.0] - 2026-12-25
 

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Shown by run_page_study(). To translate: copy the folder, set lang, change the texts of <title>, <main> and <template>. -->
+<!-- Shown by run_page_study() and run_pair_study(). To translate: copy the folder, set lang, change the texts of <title>, <main> and <template>. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -25,8 +25,8 @@
   <h1 tabindex="-1">Please wait. The next version is being prepared.</h1>
   <p role="status"></p>
   <div id="trial" hidden>
-    <p>Press Start. The questions follow when it has ended.</p>
-    <button id="start"></button>
+    <p id="how"></p>
+    <div id="starts"></div>
     <p id="running" aria-hidden="true" hidden>It is running.</p>
     <p id="caption"></p>
     <div id="after" hidden>
@@ -48,8 +48,11 @@
 </main>
 <template id="texts">
   <p id="next">Version {trial} of {trials}</p>
-  <p id="first">Start</p>
-  <p id="again">Repeat</p>
+  <p id="next-pair">Comparison {trial} of {trials}</p>
+  <p id="how-to">Press Start. The questions follow when it has ended.</p>
+  <p id="how-to-pair">Start both versions. The question follows when both have ended.</p>
+  <p id="first">Start {name}</p>
+  <p id="again">Repeat {name}</p>
   <p id="finished">The study is finished. Thank you. You can close this page.</p>
   <p id="ended">It has ended.</p>
   <p id="changed">Press Repeat to try your changes. The questions follow.</p>
@@ -86,9 +89,9 @@
   };
 
   // Presents a version, and returns when it has ended. Extend it if this page itself should present the versions:
-  // the settings are {...trial.settings, ...changes}.
-  const present = async () => {
-    $("#caption").textContent = (await ask("play", { changes })).caption;
+  // the settings are {...trial.settings, ...changes}, or trial.settings[version] if there are two to choose from.
+  const present = async version => {
+    $("#caption").textContent = (await ask("play", { changes, version })).caption;
     trial = await ask("trial");
   };
 
@@ -100,15 +103,20 @@
     document.querySelectorAll("form").forEach(form => form.reset());
     setChanges(trial.changes);
     $("#caption").textContent = "";
-    showQuestions(trial.shown);
+    showQuestions();
     $("#trial").hidden = false;
-    heading(text("next", trial));
+    heading(text(trial.versions ? "next-pair" : "next", trial));
   };
 
-  const showQuestions = shown => {
-    $("#after").hidden = !shown;
+  // Shows the questions once the version, or both versions, have been presented. Returns the button of one that has not.
+  const showQuestions = () => {
+    const shown = [trial.shown].flat();
+    $("#after").hidden = shown.includes(false);
     $("#questions").hidden = false;
-    $("#start").textContent = text(shown ? "again" : "first");
+    [...$("#starts").children].forEach((button, i) => {
+      button.textContent = text(shown[i] ? "again" : "first", { name: trial.versions?.[i] ?? "" }).trim();
+    });
+    return $("#starts").children[shown.indexOf(false)];
   };
 
   const setChanges = values => {
@@ -125,6 +133,12 @@
   };
 
   const addFields = () => {
+    $("#how").textContent = text(trial.versions ? "how-to-pair" : "how-to");
+    [trial.shown].flat().forEach((_, version) => {
+      const button = document.createElement("button");
+      button.addEventListener("click", () => start(version));
+      $("#starts").append(button, " ");
+    });
     $("#refuse").hidden = !trial.refuse;
     $("#change").hidden = !trial.change.length;
     for (const { key, label, unit, low, high } of trial.change) {
@@ -141,7 +155,7 @@
       const field = $(isChoice ? "#choice" : "#number").content.firstElementChild.cloneNode(true);
       field.querySelector("legend").textContent = question.text;
       const end = { [low]: question.low_label, [high]: question.high_label };
-      const named = value => end[value] ? `${value} (${end[value]})` : value;
+      const named = value => question.answers?.[value] ?? (end[value] ? `${value} (${end[value]})` : value);
       field.querySelector(".error").id = `error${i}`;
       if (isChoice) {
         for (let value = low; value <= high; value++) {
@@ -163,18 +177,19 @@
     });
   };
 
-  $("#start").addEventListener("click", async () => {
+  const start = async version => {
     if (busy) return;
     busy = true;
     const first = $("#after").hidden;
     $("#running").hidden = false;  // hidden from screen readers: their voice would cover the sound of a version
-    await present();
+    await present(version);
     $("#running").hidden = true;
     busy = false;
-    showQuestions(true);
-    if (first) $("#after > :not([hidden]) h2").focus();
+    const other = showQuestions();
+    if (other) other.focus();
+    else if (first) $("#after > :not([hidden]) h2").focus();
     else status.textContent = text("ended");
-  });
+  };
 
   $("#change").addEventListener("input", ({ target }) => {
     changes[target.name] = Number(target.value);

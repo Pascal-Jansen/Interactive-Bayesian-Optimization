@@ -5,15 +5,20 @@
 
 ``show(settings)`` presents a design and returns when the presentation has ended. It runs in the calling thread, each
 time the participant presses Start or Repeat. It may return further outcomes, such as {"errors": 2}.
+
+``run_pair_study`` presents two designs instead, and asks which one is better.
 """
 
 from __future__ import annotations
 
+import csv
 import json
 import queue
+import random
 import secrets
 import threading
 from concurrent import futures
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -99,8 +104,7 @@ def run_page_study(study: Study, show: Optional[Show], questions: Sequence[Quest
                                 "answers": answers})
                 return reply()
 
-    folder = Path(page) if page else Path(__file__).with_name("rating_page")
-    with _Bridge(folder, page_host, page_port) as bridge, IboClient(host, port, **client_options) as client:
+    with _Bridge(page, page_host, page_port) as bridge, IboClient(host, port, **client_options) as client:
         announce(f"Open this page on the participant's device: {bridge.address}")
         client.start(study)
         while (design := client.next_design()) is not None:
@@ -112,12 +116,67 @@ def run_page_study(study: Study, show: Optional[Show], questions: Sequence[Quest
     return history
 
 
+def run_pair_study(optimizer: Any, show: Optional[Show], trials: int, question: str = "Which version do you prefer?",
+                   answers: Sequence[str] = ("Version A", "Version B", "No difference", "I cannot decide"),
+                   log: Union[str, Path, None] = None, caption: Optional[Callable[[Dict[str, float]], str]] = None,
+                   page: Union[str, Path, None] = None, page_host: str = "127.0.0.1", page_port: int = 0,
+                   announce: Callable[[str], None] = print) -> List[Dict[str, Any]]:
+    """Let the participant choose between two versions on a page; returns the pairs and the choices.
+
+    optimizer: proposes the pairs and learns from the choices, such as a PreferentialPairwiseOptimizer
+    answers:   the names of the two versions, then the answers for no difference and for no decision
+    log:       a new CSV file that gets every choice at once
+
+    The other arguments are those of run_page_study. This study needs no iBO server.
+    """
+    learn = {"a": optimizer.observe_preference, "b": lambda a, b: optimizer.observe_preference(b, a),
+             "equal": optimizer.observe_tie, "undecided": optimizer.skip_pair}
+    history: List[Dict[str, Any]] = []
+    with _Bridge(page, page_host, page_port) as bridge, \
+            (open(log, "x", newline="", encoding="utf-8") if log else nullcontext()) as file:
+        announce(f"Open this page on the participant's device: {bridge.address}")
+        for trial in range(1, trials + 1):
+            pair = random.sample(optimizer.suggest_pair(), 2)  # so that the better design so far does not always come first
+            state = {"id": trial, "trial": trial, "trials": trials, "versions": answers[:2], "settings": pair, "changes": {},
+                     "shown": [False, False], "change": [], "refuse": False,
+                     "questions": [{"text": question, "low": 0, "high": 3, "answers": answers}]}
+            choice = None
+            while choice is None:
+                action, body, reply = bridge.next_request()
+                if action == "trial":
+                    reply(state)
+                elif body["id"] != trial or action == "refuse":
+                    reply(status=409)
+                elif action == "play":
+                    settings = pair[body["version"]]
+                    reply({"caption": caption(dict(settings)) if caption else ""})
+                    if show:
+                        show(dict(settings))
+                    state["shown"][body["version"]] = True
+                else:
+                    choice = list(learn)[body["answers"][0]]
+                    reply()
+            learn[choice](*pair)
+            history.append({"trial": trial, "a": pair[0], "b": pair[1], "choice": choice})
+            if file:
+                row = {"Trial": trial, "Choice": choice, **{f"{name}_{key}": value for name, design in zip("AB", pair)
+                                                            for key, value in design.items()}}
+                writer = csv.DictWriter(file, row, delimiter=";")
+                if trial == 1:
+                    writer.writeheader()
+                writer.writerow(row)
+                file.flush()
+        bridge.finish()
+    return history
+
+
 class _Bridge(ThreadingHTTPServer):
     """Serves the page and hands its requests to the thread that runs the study."""
 
     daemon_threads = False  # closing waits for the last reply
 
-    def __init__(self, folder: Path, host: str, port: int):
+    def __init__(self, page: Union[str, Path, None], host: str, port: int):
+        folder = Path(page) if page else Path(__file__).with_name("rating_page")
         if not (folder / "index.html").is_file():
             raise FileNotFoundError(f"There is no index.html in {folder}.")
         super().__init__((host, port), partial(_Handler, directory=str(folder)))

@@ -11,13 +11,15 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from concurrent import futures
+from unittest import mock
 
 _CORE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for folder in (_CORE_DIR, os.path.dirname(os.path.abspath(__file__))):
     if folder not in sys.path:
         sys.path.insert(0, folder)
 
-from interactive_bo import Limit, Objective, Parameter, Question, Study, run_page_study  # noqa: E402
+from interactive_bo import Limit, Objective, Parameter, Question, Study, run_page_study, run_pair_study  # noqa: E402
 from test_client import ScriptedServer  # noqa: E402
 
 PAGE = pathlib.Path(_CORE_DIR) / "interactive_bo" / "rating_page" / "index.html"
@@ -28,8 +30,15 @@ QUESTIONS = [Question("comfort", "How pleasant was it?", "very unpleasant", "ver
              Question("comfort", "How calm did you feel?"), Question("effort", "How hard was it?")]
 
 
+def ask(address, action, **body):
+    """Send a request as the participant's browser does."""
+    data = json.dumps(body).encode() if body else None
+    with urllib.request.urlopen(urllib.request.Request(address + action, data), timeout=10) as reply:
+        return json.loads(reply.read())
+
+
 class StudyOnAPage:
-    """Runs a study in a thread. ``ask`` sends a request as the participant's browser does."""
+    """Runs a study in a thread."""
 
     def __init__(self, designs, **options):
         def session(send, receive):
@@ -58,9 +67,7 @@ class StudyOnAPage:
         self.address = announced.get(timeout=10).split()[-1]
 
     def ask(self, action, **body):
-        data = json.dumps(body).encode() if body else None
-        with urllib.request.urlopen(urllib.request.Request(self.address + action, data), timeout=10) as reply:
-            return json.loads(reply.read())
+        return ask(self.address, action, **body)
 
     def finish(self):
         self.thread.join(timeout=15)
@@ -152,9 +159,42 @@ class PageStudyTests(unittest.TestCase):
 
     def test_the_page_has_every_text_that_its_script_uses(self):
         page = PAGE.read_text(encoding="utf-8")
-        used = re.findall(r'text\((?:shown \? )?"(\w+)"(?: : "(\w+)")?', page)
-        named = re.findall(r'<p id="(\w+)">', page)
+        used = re.findall(r'text\((?:[\w.\[\]]+ \? )?"([\w-]+)"(?: : "([\w-]+)")?', page)
+        named = re.findall(r'<p id="([\w-]+)">', page)
         self.assertLessEqual({name for names in used for name in names if name}, set(named))
+
+
+class PairStudyTests(unittest.TestCase):
+    def test_the_participant_chooses_between_two_versions(self):
+        optimizer, shown, announced = mock.Mock(), [], queue.Queue()
+        optimizer.suggest_pair.side_effect = [({"volume": 60.0 + i}, {"volume": 40.0 + i}) for i in range(4)]
+        with tempfile.TemporaryDirectory() as folder:
+            log = pathlib.Path(folder, "P01.csv")
+            result = futures.ThreadPoolExecutor().submit(
+                run_pair_study, optimizer, shown.append, 4, log=log, announce=announced.put,
+                caption=lambda settings: f"A voice at {settings['volume']:g} dB")
+            address = announced.get(timeout=10).split()[-1]
+            pairs = []
+            for i in range(4):  # the answers in their order: version A, version B, no difference, no decision
+                trial = ask(address, "trial")
+                pairs.append(trial["settings"])
+                self.assertEqual((trial["trial"], trial["trials"], trial["shown"]), (i + 1, 4, [False, False]))
+                self.assertEqual(ask(address, "play", id=trial["id"], version=1, changes={}),
+                                 {"caption": f"A voice at {pairs[i][1]['volume']:g} dB"})
+                self.assertEqual(ask(address, "trial")["shown"], [False, True])
+                self.assertEqual(shown[-1], pairs[i][1])
+                ask(address, "answer", id=trial["id"], answers=[i])
+            self.assertEqual(ask(address, "trial"), {"finished": True})
+            history = result.result(timeout=15)
+            rows = log.read_text(encoding="utf-8").splitlines()
+            with self.assertRaises(FileExistsError):  # never adds to the file of another participant
+                run_pair_study(optimizer, None, 1, log=log)
+        self.assertEqual(optimizer.observe_preference.call_args_list, [mock.call(*pairs[0]), mock.call(*pairs[1][::-1])])
+        optimizer.observe_tie.assert_called_once_with(*pairs[2])
+        optimizer.skip_pair.assert_called_once_with(*pairs[3])
+        self.assertEqual([row["choice"] for row in history], ["a", "b", "equal", "undecided"])
+        self.assertEqual(rows[0], "Trial;Choice;A_volume;B_volume")
+        self.assertEqual(rows[2], f"2;b;{pairs[1][0]['volume']};{pairs[1][1]['volume']}")
 
 
 if __name__ == "__main__":
