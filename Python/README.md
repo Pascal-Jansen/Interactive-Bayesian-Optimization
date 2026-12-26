@@ -40,6 +40,9 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
 - `Study(..., kernel_preset="matern32_iso")` and `Parameter("size", 0, 1, gated_by="opacity")` set the kernel preset and
   dependent parameters ([manual 8.17](../docs/unity-manual.md#817-kernel-presets-and-dependent-parameters)).
 - A participant can refuse or change a design, and outcomes can have limits ([below](#limits-and-the-participants-own-choice)).
+- `Study(..., goal_weights={"comfort": 4, "learning": 1})` optimizes the weighted sum of the objectives instead of the
+  Pareto front. `client.set_goal({"comfort": 1, "learning": 4})`, called before `report()`, changes the goal and keeps all
+  earlier ratings in use ([manual 8.18](../docs/unity-manual.md#818-goals-that-change-during-a-study)).
 - `run_study(study, evaluate, port=...)` runs the whole loop with a function.
 - The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`; CABOP adds
   `CABOP/single/` or `CABOP/multi/` before `run/`), in the same format as the Unity integration.

@@ -350,5 +350,52 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(history[1]["objectives"], {"usability": 20.0, "time": 0.2})
 
 
+
+class GoalWeightTests(unittest.TestCase):
+    GOAL = {"usability": 3, "time": 1}
+
+    def test_goal_is_sent_with_the_init_and_can_change(self):
+        def script(send, receive):
+            receive()
+            send({"type": "parameters", "values": {"size": 1.0, "contrast": 0.5}, "iteration": 1, "supports": ["goal"]})
+            receive(), receive()
+            send({"type": "optimization_finished"})
+
+        server = ScriptedServer(script)
+        with IboClient(port=server.port, timeout=10) as client:
+            client.start(make_study(goal_weights=self.GOAL))
+            client.next_design()
+            client.set_goal({"usability": 0, "time": 1})
+            client.report({"usability": 50, "time": 5})
+            self.assertIsNone(client.next_design())
+            for weights in ({"usability": 1}, {"usability": -1, "time": 1}, {"usability": 0, "time": 0},
+                            {"usability": math.nan, "time": 1}):
+                with self.subTest(weights=weights), self.assertRaises(ValueError):
+                    client.set_goal(weights)
+        init, goal, objectives = server.received
+        self.assertIs(init["config"]["goalWeighting"], True)
+        self.assertEqual([o["weight"] for o in init["objectives"]], [3, 1])
+        self.assertEqual(goal, {"type": "goal", "weights": {"usability": 0, "time": 1}})
+        self.assertEqual(objectives["type"], "objectives")
+
+    def test_server_that_ignores_the_goal_is_refused(self):
+        def script(send, receive):
+            receive()
+            send({"type": "parameters", "values": {"size": 1.0, "contrast": 0.5}, "iteration": 1})
+
+        with IboClient(port=ScriptedServer(script).port, timeout=10) as client:
+            client.start(make_study(goal_weights=self.GOAL))
+            with self.assertRaisesRegex(ProtocolError, "goal weights"):
+                client.next_design()
+
+    def test_unusable_goals_are_refused(self):
+        for study in (make_study(goal_weights={"usability": 1}), make_study(goal_weights=self.GOAL, backend="cabop")):
+            with self.assertRaises(ValueError):
+                study.init_message()
+        client = IboClient()
+        with self.assertRaises(RuntimeError):
+            client.set_goal(self.GOAL)
+
+
 if __name__ == "__main__":
     unittest.main()

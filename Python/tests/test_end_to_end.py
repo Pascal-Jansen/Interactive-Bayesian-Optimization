@@ -53,6 +53,86 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(len(rows), expected_designs, output)
             return history, output
 
+    def test_goal_change_moves_the_designs(self):
+        """Comfort peaks at 0.2 and learning at 0.8: the designs follow the goal without a second sampling phase."""
+        study = Study([Parameter("pace", 0, 1)], [Objective("comfort", 0, 1), Objective("learning", 0, 1)],
+                      sampling_iterations=4, optimization_iterations=8, user_id="goal",
+                      goal_weights={"comfort": 1, "learning": 0})
+        for library in ("botorch", "botorch_rs"):
+            with self.subTest(library=library), tempfile.TemporaryDirectory() as tmp:
+                with launch_server(python=PYTHON, log_root=tmp, ready_timeout=300,
+                                   env={"BO_MODEL_LIBRARY": library}) as server:
+                    designs = []
+                    with IboClient(port=server.port, timeout=600) as client:
+                        client.start(study)
+                        while (design := client.next_design()) is not None:
+                            designs.append(design.values["pace"])
+                            if len(designs) == 8:
+                                client.set_goal({"comfort": 0, "learning": 1})
+                            client.report({"comfort": 1 - (designs[-1] - 0.2) ** 2,
+                                           "learning": 1 - (designs[-1] - 0.8) ** 2})
+                    self.assertEqual(server.wait(timeout=120), 0, "\n".join(server.output))
+                self.assertAlmostEqual(designs[7], 0.2, delta=0.1)
+                self.assertGreater(designs[8], 0.5)  # the first design after the change already follows it
+                self.assertAlmostEqual(designs[-1], 0.8, delta=0.1)
+                run = pathlib.Path(tmp) / "goal" / "-1" / "run"
+                with open(run / "GoalWeightsPerEvaluation.csv", newline="", encoding="utf-8") as f:
+                    goals = [(int(r["Iteration"]), float(r["comfort"]), float(r["learning"]))
+                             for r in csv.DictReader(f, delimiter=";")]
+                self.assertEqual(goals, [(i, float(i < 8), float(i >= 8)) for i in range(1, 13)])
+                with open(run / "ObservationsPerEvaluation.csv", newline="", encoding="utf-8") as f:
+                    best = [float(r["pace"]) for r in csv.DictReader(f, delimiter=";") if r["IsBest"] == "TRUE"]
+                self.assertEqual(len(best), 1)
+                self.assertAlmostEqual(best[0], 0.8, delta=0.1)
+
+    def test_goal_with_a_limit_and_a_refusal(self):
+        """Learning peaks at 0.8, but errors stay within the limit only below 0.6, and one design is refused."""
+        study = Study([Parameter("pace", 0, 1)], [Objective("comfort", 0, 1), Objective("learning", 0, 1)],
+                      sampling_iterations=4, optimization_iterations=8, user_id="goal",
+                      goal_weights={"comfort": 0, "learning": 1}, limits=[Limit("errors", maximum=6, low=0, high=10)])
+        for library in ("botorch", "botorch_rs"):
+            with self.subTest(library=library), tempfile.TemporaryDirectory() as tmp:
+                with launch_server(python=PYTHON, log_root=tmp, ready_timeout=300,
+                                   env={"BO_MODEL_LIBRARY": library}) as server:
+                    designs, refused = [], False
+                    with IboClient(port=server.port, timeout=600) as client:
+                        client.start(study)
+                        while (design := client.next_design()) is not None:
+                            if len(designs) == 6 and not refused:
+                                refused = True
+                                client.refuse("not now")
+                                continue
+                            pace = design.values["pace"]
+                            designs.append(pace)
+                            client.report({"comfort": 1 - (pace - 0.2) ** 2, "learning": 1 - (pace - 0.8) ** 2,
+                                           "errors": 10 * pace})
+                    self.assertEqual(server.wait(timeout=120), 0, "\n".join(server.output))
+                with open(pathlib.Path(tmp) / "goal" / "-1" / "run" / "ObservationsPerEvaluation.csv", newline="",
+                          encoding="utf-8") as f:
+                    best = [float(r["pace"]) for r in csv.DictReader(f, delimiter=";") if r["IsBest"] == "TRUE"]
+                self.assertEqual((len(designs), len(best)), (12, 1))
+                self.assertEqual(round(best[0], 4), round(max(d for d in designs if d <= 0.6), 4))
+                self.assertGreater(best[0], 0.45)
+
+    def test_warm_start_reuses_ratings_under_another_goal(self):
+        """Ratings of an earlier session serve a new goal: the first design is already near the new optimum."""
+        study = Study([Parameter("pace", 0, 1)], [Objective("comfort", 0, 1), Objective("learning", 0, 1)],
+                      sampling_iterations=0, optimization_iterations=2, user_id="goal",
+                      goal_weights={"comfort": 0, "learning": 1})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pace = [0.0, 0.2, 0.35, 0.6, 1.0]
+            for name, header, rows in (("p.csv", "pace", [[x] for x in pace]),
+                                       ("o.csv", "comfort;learning", [[1 - (x - 0.2) ** 2, 1 - (x - 0.8) ** 2] for x in pace])):
+                (root / name).write_text("\n".join([header] + [";".join(map(str, r)) for r in rows]) + "\n", encoding="utf-8")
+            study.config.update(warmStart=True, warmStartObjectiveFormat="raw",
+                                initialParametersDataPath=str(root / "p.csv"), initialObjectivesDataPath=str(root / "o.csv"))
+            with launch_server(python=PYTHON, log_root=root / "log", ready_timeout=300) as server:
+                history = run_study(study, lambda x: {"comfort": 1 - (x["pace"] - 0.2) ** 2,
+                                                      "learning": 1 - (x["pace"] - 0.8) ** 2}, port=server.port, timeout=600)
+                self.assertEqual(server.wait(timeout=120), 0, "\n".join(server.output))
+            self.assertAlmostEqual(history[0]["parameters"]["pace"], 0.8, delta=0.1)
+
     def test_simulation_before_the_participant(self):
         def score(x):
             return 1 - (x["a"] - 0.6) ** 2

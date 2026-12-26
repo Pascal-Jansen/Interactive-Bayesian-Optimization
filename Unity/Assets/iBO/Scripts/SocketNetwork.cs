@@ -34,7 +34,7 @@ namespace BayesianOptimization.Scripts
     {
         public int batchSize, numRestarts, rawSamples, numOptimizationIterations, mcSamples, numSamplingIterations, seed;
         public int nParameters, nObjectives;
-        public bool warmStart;
+        public bool warmStart, goalWeighting;
         public string initialParametersDataPath, initialObjectivesDataPath, warmStartObjectiveFormat;
         public string optimizerBackend, kernelPreset, cabopObjectiveMode, cabopUpdateRule;
         public bool cabopUseCostAwareAcquisition, cabopEnableCostBudget;
@@ -133,6 +133,12 @@ namespace BayesianOptimization.Scripts
     class CoverageMsg : MsgBase
     {
         public float value;
+    }
+
+    // Unity -> Python: new weights of the objectives (config.goalWeighting); earlier ratings stay in use.
+    class GoalMsg : MsgBase
+    {
+        public Dictionary<string, float> weights;
     }
 
     // Unity -> Python: end the session cleanly (the backend logs the reason and exits).
@@ -752,7 +758,9 @@ namespace BayesianOptimization.Scripts
                             minimize = objective.value.smallerIsBetter ? 1 : 0
                         },
                         optSeqOrder = objective.value.optSeqOrder,
-                        weight = NormalizeCabopObjectiveWeight(objective.value.cabopWeight)
+                        weight = _bomanager.UsesGoalWeighting
+                            ? objective.value.goalWeight
+                            : NormalizeCabopObjectiveWeight(objective.value.cabopWeight)
                     });
                 }
             }
@@ -849,6 +857,7 @@ namespace BayesianOptimization.Scripts
                     nParameters = parameterPayload.Count,
                     nObjectives = objectivePayload.Count,
                     warmStart = _bomanager.warmStart,
+                    goalWeighting = _bomanager.UsesGoalWeighting,
                     initialParametersDataPath = _bomanager.initialParametersDataPath,
                     initialObjectivesDataPath = _bomanager.initialObjectivesDataPath,
                     warmStartObjectiveFormat = NormalizeWarmStartObjectiveFormat(_bomanager.warmStartObjectiveFormat),
@@ -1427,6 +1436,22 @@ namespace BayesianOptimization.Scripts
 
             string json = SerializeJson(msg);
             SocketSendLine(json);
+        }
+
+        /// <summary>
+        /// Sends the objectives' current goal weights to the running optimizer. Before the connection exists there is
+        /// nothing to send: the init message carries the weights. Main thread.
+        /// </summary>
+        public void SendGoal()
+        {
+            if (_bomanager == null || _optimizationFinished || _serverSocket == null || !_serverSocket.Connected)
+                return;
+
+            SocketSendLine(SerializeJson(new GoalMsg
+            {
+                type = "goal",
+                weights = _bomanager.objectives.ToDictionary(o => o.key.Trim(), o => o.value.goalWeight)
+            }));
         }
 
         /// <summary>

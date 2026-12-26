@@ -46,6 +46,7 @@ namespace BayesianOptimization.Editor
         private SerializedProperty initialObjectivesDataPathProp;
         private SerializedProperty warmStartObjectiveFormatProp;
         private SerializedProperty optimizerBackendProp;
+        private SerializedProperty goalWeightingProp;
         private SerializedProperty modelLibraryProp;
         private SerializedProperty botorchKernelPresetProp;
         private SerializedProperty cabopObjectiveModeProp;
@@ -145,6 +146,7 @@ namespace BayesianOptimization.Editor
             initialObjectivesDataPathProp = serializedObject.FindProperty("initialObjectivesDataPath");
             warmStartObjectiveFormatProp = serializedObject.FindProperty("warmStartObjectiveFormat");
             optimizerBackendProp = serializedObject.FindProperty("optimizerBackend");
+            goalWeightingProp = serializedObject.FindProperty("goalWeighting");
             modelLibraryProp = serializedObject.FindProperty("modelLibrary");
             botorchKernelPresetProp = serializedObject.FindProperty("botorchKernelPreset");
             cabopObjectiveModeProp = serializedObject.FindProperty("cabopObjectiveMode");
@@ -349,6 +351,18 @@ namespace BayesianOptimization.Editor
                         )
                     );
                 }
+            }
+
+            if (!useCabop && !useDbo && !useMetaTaf)
+            {
+                EditorGUILayout.PropertyField(
+                    goalWeightingProp,
+                    new GUIContent(
+                        "Goal Weighting",
+                        "Optimize the weighted sum of the objectives instead of the Pareto front. Each objective gets a " +
+                        "Goal Weight, which SetGoalWeights can change during the study."
+                    )
+                );
             }
 
             if (useCabop)
@@ -1176,6 +1190,10 @@ namespace BayesianOptimization.Editor
             {
                 DrawObjectiveChildProperty(rect, ref yOffset, cabopWeight);
             }
+            if (IsGoalWeightingSelected())
+            {
+                DrawObjectiveChildProperty(rect, ref yOffset, value.FindPropertyRelative("goalWeight"));
+            }
             EditorGUI.indentLevel--;
         }
 
@@ -1192,6 +1210,13 @@ namespace BayesianOptimization.Editor
                 includeChildren
             );
             yOffset += propertyHeight + EditorGUIUtility.standardVerticalSpacing;
+        }
+
+        private bool IsGoalWeightingSelected()
+        {
+            return goalWeightingProp != null && goalWeightingProp.boolValue && optimizerBackendProp != null &&
+                   (BoForUnityManager.OptimizerBackend)optimizerBackendProp.enumValueIndex ==
+                   BoForUnityManager.OptimizerBackend.BoTorch;
         }
 
         private bool IsCabopBackendSelected()
@@ -1227,6 +1252,10 @@ namespace BayesianOptimization.Editor
                 if (IsCabopBackendSelected())
                 {
                     totalHeight += GetObjectiveChildPropertyHeight(value, "cabopWeight") + spacing;
+                }
+                if (IsGoalWeightingSelected())
+                {
+                    totalHeight += GetObjectiveChildPropertyHeight(value, "goalWeight") + spacing;
                 }
             }
 

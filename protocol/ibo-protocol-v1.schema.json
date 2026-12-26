@@ -14,6 +14,9 @@
       "$ref": "#/$defs/refuse"
     },
     {
+      "$ref": "#/$defs/goal"
+    },
+    {
       "$ref": "#/$defs/stop"
     },
     {
@@ -179,7 +182,7 @@
         },
         "weight": {
           "type": "number",
-          "description": "CABOP scalarized multi-objective weight"
+          "description": "CABOP scalarized multi-objective weight, or the goal weight with config.goalWeighting"
         }
       }
     },
@@ -251,6 +254,9 @@
             "meta-taf",
             "dbo"
           ]
+        },
+        "goalWeighting": {
+          "type": "boolean"
         },
         "kernelPreset": {
           "enum": [
@@ -540,6 +546,28 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    "goal": {
+      "type": "object",
+      "required": [
+        "type",
+        "weights"
+      ],
+      "properties": {
+        "type": {
+          "const": "goal"
+        },
+        "weights": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       }
     },
