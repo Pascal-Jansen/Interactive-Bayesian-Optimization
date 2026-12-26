@@ -40,6 +40,9 @@ client                                         server
   |                                  connection closed by the server
 ```
 
+Instead of `objectives`, the client may send `refuse`: the person does not want this design. The server answers with
+another design for the same `iteration`.
+
 The client may send `stop` at any time instead of the next message: the server logs the reason and
 ends; every completed evaluation stays logged. A `stop` in place of the init refuses the study.
 
@@ -57,6 +60,7 @@ ends; every completed evaluation stays logged. A `stop` in place of the init ref
 | `user` | object | `userId`, `conditionId`, `groupId` (strings, default `"-1"`). Each study is logged in `<userId>/<conditionId>/run/` (`run_1`, `run_2`, ... for later runs); CABOP studies in `<userId>/<conditionId>/CABOP/<single or multi>/run/`. |
 | `context` | object or null, optional | Contextual optimization (LCE-M GP), manual section 8.13 |
 | `cabopGroupCosts` | array, optional | CABOP cost model per parameter group, manual section 8.7 |
+| `limits` | array, optional | Outcomes that should stay above a minimum or below a maximum (below); only with `botorch` |
 
 **Parameter**: `key` (unique string), `init: {"low", "high"}` with `low < high`, in the parameter's own
 units. BoTorch optionally reads hierarchical parameter gating metadata: `gatedBy` (parent parameter key),
@@ -68,6 +72,13 @@ logistic switch). CABOP also reads `group` (string), `tolerance` (fraction of th
 **Objective**: `key` (unique, distinct from parameter keys), `init: {"low", "high", "minimize"}` with
 `low <= high` and `minimize` 0 (larger is better) or 1 (smaller is better). CABOP's scalarized
 multi-objective mode also reads `weight` (above 0, default 1).
+
+**Limit**: `key`, and `min`, `max` or both, in the outcome's own units and within its range. The key names an
+objective, or a further outcome, such as the number of errors, that is measured but not optimized. Such an outcome
+also needs its range, `init: {"low", "high"}`, and a value in every `objectives` message. The server prefers designs
+that are likely to keep the limits. This does not guarantee an outcome: the sampling phase does not know the limits,
+and the model learns from designs that break them. `IsBest`, `IsPareto` and `coverage` only count designs within all
+limits.
 
 Older clients may send `init` as a string, `"low,high"` or `"low,high,minimize"`; servers accept both.
 
@@ -98,6 +109,21 @@ for `cabop` (mode from `cabopObjectiveMode`), `meta_mobo_runtime` for `meta-taf`
 `parameters` message, with one value per objective in the objective's own units (within its bounds).
 Several measurements of one objective (questionnaire items) are averaged by the client first.
 
+If the person used other settings than the proposed ones, because they changed the design or went back to an earlier
+one, add them: `"parameters": {"<parameter key>": number, ...}`, in the parameters' own units and within their
+ranges. A parameter that is left out kept its proposed value. The server logs these settings and learns from them.
+
+### `refuse`
+
+`{"type": "refuse", "reason": "<text, optional>"}`, instead of `objectives`: the person does not want to try or keep
+this design. The next `parameters` message holds another design with the same `iteration`, so a refusal costs no
+trial. In the sampling phase it is the next space-filling design. In the optimization phase the server also learns
+which designs the person refuses and avoids similar ones. The number of refusals is not limited; send `stop` to end.
+
+The server logs refusals and changed settings in `PersonChoices.csv`. `refuse`, `limits` and the used `parameters`
+need the `botorch` optimizer. Its server lists them in `supports` (below); do not send them to a server that does not.
+The other optimizers end the study with the reason in the console.
+
 ### `stop`
 
 `{"type": "stop", "reason": "<text, optional>"}`
@@ -106,7 +132,7 @@ Several measurements of one objective (questionnaire items) are averaged by the 
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `parameters` | `values: {"<parameter key>": number}`, `iteration` (integer; every iBO server sends it, and the Unreal plugin requires it) | The next design, in the parameters' own units within their bounds. `iteration` is the row's `Iteration` in `ObservationsPerEvaluation.csv`. |
+| `parameters` | `values: {"<parameter key>": number}`, `iteration` (integer; every iBO server sends it, and the Unreal plugin requires it), `supports` (array of strings, optional) | The next design, in the parameters' own units within their bounds. `iteration` is the row's `Iteration` in `ObservationsPerEvaluation.csv`. `supports` names the optional parts this server understands: `limits`, `refuse`, `parameters` (used settings). |
 | `tempCoverage` | `value` (0..1) | Progress of the sampling phase; of the whole study with `cabop` |
 | `coverage` | `value` (number) | Hypervolume of the observed designs (several objectives) or best objective value (one) |
 | `optimization_finished` | | No further designs; the server closes the connection |

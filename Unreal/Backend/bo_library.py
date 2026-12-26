@@ -210,6 +210,12 @@ _NAME_MODULES = {
     "ProvidedEmbeddingLCEMGP": (None, "botorch_rs.models.contextual_multioutput"),
     "ExactMarginalLogLikelihood": ("gpytorch.mlls", "botorch_rs.mlls"),
     "SumMarginalLogLikelihood": ("gpytorch.mlls", "botorch_rs.mlls"),
+    # person_choice.py: which outputs are optimized when others only have a limit
+    "LinearMCObjective": ("botorch.acquisition.objective", "botorch_rs.acquisition.objective"),
+    "IdentityMCMultiOutputObjective": (
+        "botorch.acquisition.multi_objective.objective",
+        "botorch_rs.acquisition.multi_objective.objective",
+    ),
 }
 
 
@@ -412,7 +418,7 @@ RUN_INFO_FILENAME = "RunInfo.json"
 RUN_INFO_SCHEMA_VERSION = 1
 
 
-def run_info(generator, seed, library_info, kernel_preset=None, parameter_gates=None):
+def run_info(generator, seed, library_info, kernel_preset=None, parameter_gates=None, limits=None):
     """Content of RunInfo.json: what produced a bo.py / mobo.py run."""
     record = {
         "schema_version": RUN_INFO_SCHEMA_VERSION,
@@ -430,6 +436,8 @@ def run_info(generator, seed, library_info, kernel_preset=None, parameter_gates=
         record["parameter_gates"] = [
             g.to_record() if hasattr(g, "to_record") else g for g in parameter_gates
         ]
+    if limits:
+        record["limits"] = limits
     return record
 
 

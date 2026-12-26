@@ -142,6 +142,9 @@ from this repository (the package is not on PyPI).
   own range and direction (larger or smaller is better). With one objective, iBO searches for the best design; with
   several, it searches for the **Pareto front**, the designs where no objective can improve without another getting
   worse.
+- **Limits** (BO and MOBO; Python and protocol). An outcome can have a minimum or a maximum, such as at most two
+  errors. iBO then prefers designs that are likely to keep it. See the
+  [Python client](Python/README.md#limits-and-the-participants-own-choice).
 - **Budget.** A study starts with **sampling** (spread-out designs for an overview; by default 2 × (number of
   parameters + 1)) and continues with **optimization** iterations, in which the model picks each design. You set both
   counts. A warm start from earlier data skips the sampling.
@@ -154,6 +157,9 @@ from this repository (the package is not on PyPI).
 - **Behavior** (implicit feedback): anything your system measures, such as task time, errors, accuracy or sensor and
   physiological signals. It is sent as an objective value, like a rating.
 - Ratings and behavior can be combined in one study, for example a rating to maximize and a task time to minimize.
+- **Own choice** (BO and MOBO; Python and protocol): participants can refuse a design, change it or go back to an
+  earlier one. iBO learns from the settings they used and avoids designs like the refused ones. See the
+  [Python client](Python/README.md#limits-and-the-participants-own-choice).
 
 ### Optimization methods
 
@@ -212,6 +218,8 @@ shows which one fits your study.
 
 - **One design at a time:** every proposal waits for the person's response; there are no parallel batches.
 - **No constraints between parameters:** each parameter has its own range, and combinations cannot be excluded.
+- **No guaranteed limits:** a limit on an outcome steers the proposals, but some designs still break it, above all in
+  the sampling phase. Exclude dangerous settings with the parameter ranges.
 - **Made for studies with people:** tens of evaluations per participant, each costing a person's time. For thousands of
   cheap, automatic evaluations, a general optimization library is the better fit.
 - **Python backend:** it needs Python 3.13 with the pinned packages (several GB with PyTorch) and runs next to your

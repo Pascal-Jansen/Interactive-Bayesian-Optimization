@@ -15,6 +15,7 @@ if _CORE_DIR not in sys.path:
 from interactive_bo import (  # noqa: E402
     PROTOCOL_VERSION,
     IboClient,
+    Limit,
     Objective,
     Parameter,
     ProtocolError,
@@ -102,6 +103,12 @@ class StudyTests(unittest.TestCase):
         self.assertEqual((msg["config"]["dboInitialAlpha"], msg["config"]["rawSamples"]), (0.98, 256))
         self.assertEqual(msg["context"], {"enabled": True})
 
+    def test_limits_serialize(self):
+        self.assertNotIn("limits", make_study().init_message())
+        msg = make_study(limits=[Limit("usability", minimum=60), Limit("errors", maximum=2, low=0, high=10)]).init_message()
+        self.assertEqual(msg["limits"], [{"key": "usability", "min": 60.0},
+                                         {"key": "errors", "init": {"low": 0.0, "high": 10.0}, "max": 2.0}])
+
     def test_kernel_preset_and_parameter_gating_serialize_and_validate(self):
         study = Study(
             [
@@ -169,6 +176,21 @@ class StudyTests(unittest.TestCase):
         for study, message in cases:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 study.init_message()
+
+        limit_cases = [
+            (Limit("usability"), "needs a minimum or a maximum"),
+            (Limit("usability", minimum=101), "within \\[0, 100\\]"),
+            (Limit("usability", minimum=60, maximum=40), "minimum <= maximum"),
+            (Limit("usability", minimum=math.nan), "within"),
+            (Limit("usability", minimum=60, low=0, high=100), "already has a range"),
+            (Limit("errors", maximum=2), "needs its range"),
+            (Limit("errors", maximum=2, low=0, high=math.inf), "finite"),
+            (Limit("size", maximum=2, low=0, high=10), "unique"),
+            (Limit("Phase", maximum=2, low=0, high=10), "ObservationsPerEvaluation.csv"),
+        ]
+        for limit, message in limit_cases:
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, message):
+                make_study(limits=[limit]).init_message()
 
         # Equal bounds on an objective remain allowed, and 'Context' is allowed when contextual BO is off.
         Study([Parameter("Context", 0, 1)], [Objective("o", 1, 1)]).init_message()
@@ -254,6 +276,58 @@ class ClientTests(unittest.TestCase):
             self.assertIsNone(client.next_design())
         server.join()
         self.assertEqual([m["values"] for m in server.received[1:]], [{"usability": 100.0, "time": 0.0}])
+
+    def test_a_person_refuses_a_design_and_changes_another(self):
+        def script(send, receive):
+            receive()  # init
+            for size in (1.0, 1.5):
+                send({"type": "parameters", "values": {"size": size, "contrast": 0.5}, "iteration": 1,
+                      "supports": ["limits", "refuse", "parameters"]})
+                receive()
+            send({"type": "optimization_finished"})
+
+        server = ScriptedServer(script)
+        outcomes = {"usability": 80, "time": 2.5, "errors": 1}
+        with IboClient(timeout=10, port=server.port) as client:
+            client.start(make_study(limits=[Limit("errors", maximum=2, low=0, high=10)]))
+            client.next_design()
+            client.refuse("too large")
+            with self.assertRaisesRegex(RuntimeError, "no design to refuse"):
+                client.refuse()
+            self.assertEqual(client.next_design().values["size"], 1.5)
+            with self.assertRaisesRegex(ValueError, "missing \\['errors'\\]"):
+                client.report({"usability": 80, "time": 2.5})
+            for used in ({"colour": 1}, {"size": 2.1}):
+                with self.subTest(used=used), self.assertRaisesRegex(ValueError, "names no parameter"):
+                    client.report(outcomes, used=used)
+            client.report(outcomes, used={"size": 0.4})
+            self.assertIsNone(client.next_design())
+        server.join()
+        self.assertEqual(server.received[1:], [
+            {"type": "refuse", "reason": "too large"},
+            {"type": "objectives", "values": {"usability": 80.0, "time": 2.5, "errors": 1.0}, "parameters": {"size": 0.4}},
+        ])
+
+    def test_an_older_server_is_recognized(self):
+        design = {"size": 1.0, "contrast": 0.5}
+        server = ScriptedServer(full_session([design]))
+        with IboClient(timeout=10, port=server.port) as client:
+            client.start(make_study())
+            client.next_design()
+            with self.assertRaisesRegex(RuntimeError, "cannot replace a refused design"):
+                client.refuse()
+            with self.assertRaisesRegex(RuntimeError, "cannot learn from settings"):
+                client.report({"usability": 80, "time": 2.5}, used={"size": 0.4})
+            client.report({"usability": 80, "time": 2.5})
+            self.assertIsNone(client.next_design())
+        server.join()
+
+        server = ScriptedServer(lambda send, receive: (receive(), send({"type": "parameters", "values": design})))
+        with IboClient(timeout=10, port=server.port) as client:
+            client.start(make_study(limits=[Limit("usability", minimum=60)]))
+            with self.assertRaisesRegex(ProtocolError, "ignores the study's limits"):
+                client.next_design()
+        server.join()
 
     def test_stop_is_sent(self):
         def script(send, receive):

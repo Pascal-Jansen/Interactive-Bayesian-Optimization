@@ -943,6 +943,7 @@ LogData/
         ExecutionTimes.csv
         HypervolumePerEvaluation.csv or BestObjectivePerEvaluation.csv
         RunInfo.json                      (bo.py / mobo.py: model library, versions, seed)
+        PersonChoices.csv                 (bo.py / mobo.py, only for clients that report these choices)
         DboDiagnosticsPerEvaluation.csv   (DBO backend only)
         DboRunState.json                  (DBO backend only)
         MetaRunState.json                 (MetaTAF backend only)
@@ -968,6 +969,7 @@ Common files:
 * `ObservationsPerEvaluation.csv`: denormalized parameter/objective observations per evaluation.
 * `ExecutionTimes.csv`: optimization-step runtimes.
 * `RunInfo.json` (`bo.py`, `mobo.py`): what produced the run: the model library requested and used, with the reason, version and threads (see [8.16](#816-model-library-botorch-or-botorch-rust)), the versions of torch, BoTorch, GPyTorch, botorch-rust, NumPy, SciPy, pandas and moocore, the Seed, Python and the platform.
+* `PersonChoices.csv` (`bo.py`, `mobo.py`): designs that a participant refused, and settings that a participant changed before the rating, with the proposed and the used values. The Unity integration does not send these choices yet; the [Python client](../Python/README.md#limits-and-the-participants-own-choice) does.
 * QuestionnaireToolkit raw result CSVs default to *Assets/StreamingAssets/BOData/LogData/&lt;USER_LOG_ID&gt;/&lt;CONDITION_LOG_ID&gt;/* and include `UserID`, `ConditionID`, and `GroupID`.
 * The Fitts law scene additionally writes `FittsLawAppLog.csv` and `FittsLawTrialLog.csv` (incl. ISO 9241-9 throughput metrics, see [6.2.5](#625-logging)) to the same condition folder. Its questionnaire CSV also includes measured `speed` and `accuracy` columns.
 * Questionnaire `started`/`finished` timestamps are ISO 8601 UTC (`yyyy-MM-ddTHH:mm:ss.fffZ`); Additional CSV Item values are written culture-invariantly (`0.5`, never `0,5`).

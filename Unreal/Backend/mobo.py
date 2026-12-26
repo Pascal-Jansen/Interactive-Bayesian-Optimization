@@ -1,3 +1,4 @@
+import itertools
 import json
 import socket
 import time
@@ -31,13 +32,15 @@ import bo_library
 # Warm-start loading, model construction, context bookkeeping and the observation-log append,
 # shared with bo.py.
 import botorch_common
+# Outcome limits, refused designs and settings the person chose, shared with bo.py.
+import person_choice
 # Socket, NDJSON, init parsing and log-writing plumbing shared by every backend.
 from bo_protocol import (
     SOCKET_ACCEPT_TIMEOUT_SEC, SOCKET_TIMEOUT_SEC, StopRequested,
     accept_unity_connection, append_csv_rows, close_connection, configure_listener_socket,
     create_csv_file, flush_pending_logs, get_cfg_bool, get_cfg_int, get_unique_folder,
     log_exists, parse_keys, parse_obj_init, parse_param_init, parse_user_ids, read_observation_log,
-    receive_init_message, recv_objectives_blocking, send_json_line,
+    receive_init_message, send_json_line,
     validate_objective_bounds, validate_parameter_bounds, validate_raw_samples,
     write_csv_rows, write_data_to_csv, write_dataframe_csv, write_log_text,
 )
@@ -78,9 +81,11 @@ CONDITION_LOG_ID = ""
 
 # names and meta parsed from init
 parameter_names = []
-objective_names = []
+objective_names = []   # the NUM_OBJS objectives, then the outcomes that only have a limit
 parameters_info = []   # [(lo, hi)]
 objectives_info = []   # [(lo, hi, minimizeFlag)]
+LIMITS = []            # person_choice.Limit
+REFUSED_DESIGNS = []   # designs in [0,1]^d the person refused in this run
 
 # contextual optimization (LCE-M GP); None => plain SingleTaskGP behaviour
 CONTEXT_SETUP = None
@@ -195,21 +200,34 @@ def current_context_mask(x_sample):
 
 
 def current_context_hypervolume(hv_util, train_x, train_y):
-    """Hypervolume of the current context's non-dominated observations.
+    """Hypervolume of the current context's non-dominated observations within the limits.
 
     Warm-start rows from other contexts inform the model but do not contribute
     to this run's Pareto front / hypervolume metric.
     """
-    mask = current_context_mask(train_x)
-    y_np = as_objective_matrix(train_y)[mask]
+    y_np = objectives_within_limits(as_objective_matrix(train_y)[current_context_mask(train_x)])
     if y_np.shape[0] == 0:
         print(
-            "Warning: no current-context observations yet; reporting hypervolume 0.0.",
+            "Warning: no current-context observations within the limits yet; reporting hypervolume 0.0."
+            if LIMITS else "Warning: no current-context observations yet; reporting hypervolume 0.0.",
             flush=True,
         )
         return 0.0
     pareto_mask = is_non_dominated(y_np)
     return hv_util.compute(y_np[pareto_mask])
+
+
+def objectives_within_limits(outcomes):
+    """The objective columns of the observations that meet the limits."""
+    outcomes = as_objective_matrix(outcomes)
+    return outcomes[person_choice.within_limits(outcomes, LIMITS), :NUM_OBJS]
+
+
+def pareto_flags(outcomes):
+    """'TRUE' for the non-dominated observations within the limits, otherwise 'FALSE'."""
+    flags = person_choice.within_limits(as_objective_matrix(outcomes), LIMITS)
+    flags[flags] = is_non_dominated(objectives_within_limits(outcomes))
+    return ['TRUE' if b else 'FALSE' for b in flags.tolist()]
 
 def normalize_param_column(col, lo, hi):
     return bo_normalize.normalize_param_column(col, lo, hi)
@@ -224,10 +242,12 @@ def normalize_obj_column(col, lo, hi, minflag):
 
 # -------------------- objective evaluation --------------------
 def objective_function(conn, x_tensor, iteration):
-    """Send one design to Unity and block for its objectives (normalized, maximized).
+    """Send one design to Unity and block for the answer: (design in use, outcomes).
 
     ``iteration`` is the Iteration the design is logged under in ObservationsPerEvaluation.csv;
-    Unity receives it with the parameters.
+    Unity receives it with the parameters. The design in use is ``x_tensor`` unless the person
+    used other settings. The outcomes (normalized, maximized) are the objectives and then the
+    outcomes that only have a limit; they are None if the person refused the design.
     """
     x = x_tensor.cpu().numpy()
     values = {}
@@ -236,13 +256,17 @@ def objective_function(conn, x_tensor, iteration):
         # Keep full precision for optimizer-proposed points sent to Unity.
         values[name] = denormalize_to_original_param(x[i], lo, hi, decimals=None)
 
-    payload = {"type": "parameters", "values": values, "iteration": int(iteration)}
+    payload = {"type": "parameters", "values": values, "iteration": int(iteration),
+               "supports": person_choice.SUPPORTS}
     print("Send parameters:", payload, flush=True)
     send_json_line(conn, payload)
 
-    resp = recv_objectives_blocking(conn)  # a dict, or None once Unity disconnected
-    if resp is None:
+    answer = person_choice.receive_answer(conn, x, iteration, parameter_names, parameters_info, PROJECT_PATH)
+    if answer is None:
         raise RuntimeError("No objectives received from Unity.")
+    used, resp = answer
+    if resp is None:
+        return x_tensor, None
 
     fs = []
     missing = [name for name in objective_names if name not in resp]
@@ -257,7 +281,9 @@ def objective_function(conn, x_tensor, iteration):
         lo, hi, minflag = objectives_info[i]
         fs.append(bo_normalize.normalize_objective_value(resp[name], lo, hi, minflag, name=name))
 
-    return torch.tensor(fs, dtype=torch.double)
+    if used is not x:
+        x_tensor = torch.tensor(used, dtype=torch.double)
+    return x_tensor, torch.tensor(fs, dtype=torch.double)
 
 # -------------------- data IO --------------------
 def generate_initial_data(conn, n_samples, hv_util=None, hvs=None):
@@ -271,19 +297,27 @@ def generate_initial_data(conn, n_samples, hv_util=None, hvs=None):
     # n_samples points of a d-dimensional Sobol sequence (n=N, q=1). The former n=1, q=N
     # drew ONE point of an N*d-dimensional sequence, which spreads no better than
     # independent uniform draws.
-    train_x = draw_sobol_samples(bounds=problem_bounds, n=n_samples, q=1, seed=SEED).squeeze(1)
-    print("Initial Sobol X in [0,1]:", train_x, flush=True)
+    sobol_x = draw_sobol_samples(bounds=problem_bounds, n=n_samples, q=1, seed=SEED).squeeze(1)
+    print("Initial Sobol X in [0,1]:", sobol_x, flush=True)
+    designs = itertools.chain(
+        sobol_x, person_choice.further_designs(draw_sobol_samples, problem_bounds, n_samples, SEED))
 
+    used_x = []
     train_obj = []
-    for i, x in enumerate(train_x):
+    for i in range(n_samples):
         print(f"---- Initial Sample {i+1}", flush=True)
-        y = objective_function(conn, x, i + 1)
+        y = None
+        while y is None:
+            x, y = objective_function(conn, next(designs), i + 1)
+            if y is None:
+                REFUSED_DESIGNS.append(x)
+        used_x.append(x)
         train_obj.append(y)
 
         x_np = x.cpu().numpy()
         y_np = y.cpu().numpy()
         x_den = [denormalize_to_original_param(x_np[j], parameters_info[j][0], parameters_info[j][1]) for j in range(PROBLEM_DIM)]
-        y_den = [denormalize_to_original_obj(y_np[j], objectives_info[j][0], objectives_info[j][1], objectives_info[j][2]) for j in range(NUM_OBJS)]
+        y_den = [denormalize_to_original_obj(y_np[j], objectives_info[j][0], objectives_info[j][1], objectives_info[j][2]) for j in range(len(objectives_info))]
         row = [USER_ID, CONDITION_ID, GROUP_ID,
                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
                i+1, 'sampling', *observation_context_cells(), 'FALSE', *y_den, *x_den]
@@ -291,12 +325,13 @@ def generate_initial_data(conn, n_samples, hv_util=None, hvs=None):
         update_sampling_flags(obs_csv, train_obj)
         send_json_line(conn, {"type": "tempCoverage", "value": float(i+1)/float(max(1,n_samples))})
         if hv_util is not None and hvs is not None:
-            y_so_far = torch.stack(train_obj, dim=0).to(dtype=torch.double)
+            y_so_far = objectives_within_limits(torch.stack(train_obj, dim=0).to(dtype=torch.double))
             volume = hv_util.compute(y_so_far[is_non_dominated(y_so_far)])
             hvs.append(volume)
             save_hypervolume_to_file(hvs, i + 1)
             send_json_line(conn, {"type": "coverage", "value": float(volume)})
 
+    train_x = torch.stack(used_x, dim=0)
     Y = torch.stack(train_obj, dim=0).to(dtype=torch.double)
     if CONTEXT_SETUP is not None:
         # All freshly sampled observations belong to the current context.
@@ -305,11 +340,10 @@ def generate_initial_data(conn, n_samples, hv_util=None, hvs=None):
 
 def update_sampling_flags(obs_csv, train_obj):
     """IsPareto over the sampling rows so far: correct after every row, however the run ends."""
-    Y = torch.stack(train_obj, dim=0).to(dtype=torch.double)
-    pareto_flags = ['TRUE' if b else 'FALSE' for b in is_non_dominated(Y).tolist()]
+    flags = pareto_flags(torch.stack(train_obj, dim=0).to(dtype=torch.double))
     df = read_observation_log(obs_csv)
-    if len(df) >= len(pareto_flags):
-        df.loc[df.index[:len(pareto_flags)], 'IsPareto'] = pareto_flags
+    if len(df) >= len(flags):
+        df.loc[df.index[:len(flags)], 'IsPareto'] = flags
         write_dataframe_csv(obs_csv, df)
 
 def load_data():
@@ -371,13 +405,14 @@ def write_run_info():
         info,
         kernel_preset=KERNEL_PRESET,
         parameter_gates=PARAMETER_GATES,
+        limits=[limit.record for limit in LIMITS],
     )
     write_log_text(os.path.join(PROJECT_PATH, bo_library.RUN_INFO_FILENAME),
                    json.dumps(payload, indent=1, ensure_ascii=False, default=str))
 
 # -------------------- model --------------------
 def initialize_model(train_x, train_obj):
-    return botorch_common.initialize_model(
+    mll, model = botorch_common.initialize_model(
         train_x,
         train_obj,
         CONTEXT_SETUP,
@@ -385,6 +420,8 @@ def initialize_model(train_x, train_obj):
         kernel_preset=KERNEL_PRESET,
         parameter_gates=PARAMETER_GATES,
     )
+    return person_choice.add_acceptance_output(
+        mll, model, acquisition_baseline(train_x), REFUSED_DESIGNS, MODEL_LIBRARY)
 
 def acquisition_baseline(train_x):
     """Baseline design points for the acquisition function (task column stripped)."""
@@ -409,6 +446,8 @@ def optimize_qnehvi(model, sampler, X_baseline):
         X_baseline=X_baseline,
         sampler=sampler,
         prune_baseline=True,
+        **person_choice.acquisition_options(
+            NUM_OBJS, len(objectives_info), LIMITS, REFUSED_DESIGNS, MODEL_LIBRARY),
     )
     candidates, _ = optimize_acqf(
         acq_function=acq,
@@ -431,17 +470,13 @@ def optimize_qnehvi(model, sampler, X_baseline):
 # -------------------- logging --------------------
 def save_xy(x_sample, y_sample, iteration):
     """Log the newest evaluation to ObservationsPerEvaluation.csv; returns its Iteration."""
-    def is_pareto_flags(y, ctx_mask):
-        # Only current-context observations compete for the Pareto front; warm-start
-        # rows from other contexts inform the model but are not part of this run.
-        y_current = as_objective_matrix(y)[ctx_mask]
-        return ['TRUE' if b else 'FALSE' for b in is_non_dominated(y_current).tolist()]
-
     return botorch_common.append_optimization_observation(
         os.path.join(PROJECT_PATH, "ObservationsPerEvaluation.csv"), x_sample, y_sample,
         context_setup=CONTEXT_SETUP, parameters_info=parameters_info, objectives_info=objectives_info,
         id_cells=[USER_ID, CONDITION_ID, GROUP_ID], expected_columns=expected_observation_columns(),
-        flag_column='IsPareto', current_context_flags=is_pareto_flags,
+        # Only current-context observations compete for the Pareto front; warm-start
+        # rows from other contexts inform the model but are not part of this run.
+        flag_column='IsPareto', current_context_flags=lambda y, ctx_mask: pareto_flags(as_objective_matrix(y)[ctx_mask]),
     )
 
 def save_hypervolume_to_file(hvs, iteration):
@@ -464,6 +499,7 @@ def mobo_execute(conn, seed, iterations, initial_samples):
     os.makedirs(condition_base, exist_ok=True)
     PROJECT_PATH = get_unique_folder(condition_base, "run")
     OBSERVATIONS_LOG_PATH = os.path.join(PROJECT_PATH, "ObservationsPerEvaluation.csv")
+    REFUSED_DESIGNS.clear()
     write_run_info()
 
     exec_csv = os.path.join(PROJECT_PATH, 'ExecutionTimes.csv')
@@ -485,8 +521,8 @@ def mobo_execute(conn, seed, iterations, initial_samples):
         raise ValueError(f"Training X/Y row mismatch: X={train_x.shape[0]}, Y={train_y.shape[0]}")
     if train_x.shape[1] != expected_x_dim:
         raise ValueError(f"Training X has wrong dimension: got {train_x.shape[1]}, expected {expected_x_dim}")
-    if train_y.shape[1] != NUM_OBJS:
-        raise ValueError(f"Training Y has wrong objective count: got {train_y.shape[1]}, expected {NUM_OBJS}")
+    if train_y.shape[1] != len(objectives_info):
+        raise ValueError(f"Training Y has wrong objective count: got {train_y.shape[1]}, expected {len(objectives_info)}")
 
     mll, model = initialize_model(train_x, train_y)
 
@@ -500,17 +536,22 @@ def mobo_execute(conn, seed, iterations, initial_samples):
 
     for it in range(1, iterations + 1):
         OPTIMIZATION_ITERATION = it
-        t0 = time.time()
-        botorch_common.fit_model(fit_gpytorch_mll, mll)
-        sampler = SobolQMCNormalSampler(sample_shape=torch.Size([MC_SAMPLES]), seed=SEED)
-        new_x = optimize_qnehvi(model, sampler, X_baseline=acquisition_baseline(train_x))
-        t_elapsed = time.time() - t0
-        write_data_to_csv(exec_csv, ['Optimization', 'Execution_Time'],
-                          [{'Optimization': it, 'Execution_Time': t_elapsed}])
-
         # The Iteration save_xy will log this design under: this run's rows so far + 1.
         iteration = int(np.sum(current_context_mask(train_x))) + 1
-        new_y = objective_function(conn, new_x[0], iteration)
+        new_y = None
+        while new_y is None:
+            t0 = time.time()
+            botorch_common.fit_model(fit_gpytorch_mll, mll)
+            sampler = SobolQMCNormalSampler(sample_shape=torch.Size([MC_SAMPLES]), seed=SEED)
+            new_x = optimize_qnehvi(model, sampler, X_baseline=acquisition_baseline(train_x))
+            t_elapsed = time.time() - t0
+            write_data_to_csv(exec_csv, ['Optimization', 'Execution_Time'],
+                              [{'Optimization': it, 'Execution_Time': t_elapsed}])
+            new_x, new_y = objective_function(conn, new_x[0], iteration)
+            if new_y is None:  # refused: propose another design for the same iteration
+                REFUSED_DESIGNS.append(new_x)
+                mll, model = initialize_model(train_x, train_y)
+        new_x = new_x.unsqueeze(0)
         if CONTEXT_SETUP is not None:
             new_x = context_support.append_task_column(new_x, CONTEXT_SETUP.current_index)
         train_x = torch.cat([train_x, new_x])
@@ -533,7 +574,7 @@ def main():
     global WARM_START, CSV_PATH_PARAMETERS, CSV_PATH_OBJECTIVES, WARM_START_OBJECTIVE_FORMAT
     global USER_ID, CONDITION_ID, GROUP_ID, USER_LOG_ID, CONDITION_LOG_ID
     global parameter_names, objective_names, parameters_info, objectives_info
-    global CONTEXT_SETUP, KERNEL_PRESET, PARAMETER_GATES
+    global CONTEXT_SETUP, KERNEL_PRESET, PARAMETER_GATES, LIMITS
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     configure_listener_socket(s)
@@ -587,13 +628,16 @@ def main():
         USER_ID, CONDITION_ID, GROUP_ID, USER_LOG_ID, CONDITION_LOG_ID = parse_user_ids(init_msg)
 
         CONTEXT_SETUP = context_support.parse_context_config(init_msg)  # adds a log column
+        outcomes_msg = person_choice.add_limited_outcomes(init_msg)
+        n_limited_only = len(outcomes_msg["objectives"]) - len(init_msg.get("objectives") or [])
         parameters, objectives, parameter_names, objective_names = parse_keys(
-            init_msg, PROBLEM_DIM, NUM_OBJS, fixed_observation_columns())
+            outcomes_msg, PROBLEM_DIM, NUM_OBJS + n_limited_only, fixed_observation_columns())
         parameters_info = [parse_param_init(p.get("init")) for p in parameters]
         objectives_info = [parse_obj_init(o.get("init")) for o in objectives]
 
         validate_parameter_bounds(parameter_names, parameters_info, "BoTorch")
         validate_objective_bounds(objective_names, objectives_info)
+        LIMITS = person_choice.parse_limits(init_msg, objective_names, objectives_info)
 
         # RunInfo.json records the settings of the model that runs; contexts have their own model.
         KERNEL_PRESET, PARAMETER_GATES = bo_kernels.DEFAULT_KERNEL_PRESET, ()

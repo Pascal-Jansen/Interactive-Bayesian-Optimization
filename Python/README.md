@@ -39,6 +39,7 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
   (`context`, `cabopGroupCosts`), as listed in the protocol.
 - `Study(..., kernel_preset="matern32_iso")` and `Parameter("size", 0, 1, gated_by="opacity")` set the kernel preset and
   dependent parameters ([manual 8.17](../docs/unity-manual.md#817-kernel-presets-and-dependent-parameters)).
+- A participant can refuse or change a design, and outcomes can have limits ([below](#limits-and-the-participants-own-choice)).
 - `run_study(study, evaluate, port=...)` runs the whole loop with a function.
 - The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`; CABOP adds
   `CABOP/single/` or `CABOP/multi/` before `run/`), in the same format as the Unity integration.
@@ -47,6 +48,40 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
 - `client.stop("reason")` ends a study early; leaving the `with` blocks lets the server save its logs first.
 - `launch_server` looks for the backend in `IBO_BACKEND_DIR`, then in the repository the package lives in, then in
   `./Backend`; pass `backend_dir=` to use another copy.
+
+## Limits and the participant's own choice
+
+These options need `backend="botorch"`, with one or more objectives.
+
+```python
+from interactive_bo import Limit
+
+study = Study(
+    parameters=[Parameter("speed", 0.2, 2.0), Parameter("volume", 0, 100)],
+    objectives=[Objective("comfort", 1, 7)],
+    limits=[Limit("comfort", minimum=3), Limit("errors", maximum=2, low=0, high=10)],
+    sampling_iterations=6, optimization_iterations=12,
+)
+...
+        while (design := client.next_design()) is not None:
+            answer = show_to_participant(design.values)
+            if answer.refused:
+                client.refuse("too loud")
+            else:
+                client.report({"comfort": answer.comfort, "errors": answer.errors}, used=answer.changed_settings)
+```
+
+- `Limit` names an objective, or a further outcome that is measured but not optimized (`errors`). iBO then prefers
+  designs that are likely to keep the limit. It learns this from the ratings, so some designs still break the limit,
+  above all in the sampling phase. In a simulation with 24 people, 23 of whom preferred settings beyond the limit, 26%
+  of the optimized designs broke it, against 87% without the limit. **A limit is no safety function:** exclude
+  dangerous settings with the parameter ranges, or check each design before you show it.
+- `client.refuse(reason)` skips a design without using up a trial. iBO proposes another one and, in the optimization
+  phase, avoids similar designs.
+- `used={"volume": 40}` reports the settings that the participant changed before the rating. To let a participant go
+  back to an earlier design, show that design and report all its settings as `used`. iBO learns from the settings in use.
+- Refusals and changed settings are logged in `PersonChoices.csv`, with the proposed and the used settings.
+  `ObservationsPerEvaluation.csv` holds the used settings, and `IsBest` and `IsPareto` only mark designs within the limits.
 
 ## Simulated trials
 

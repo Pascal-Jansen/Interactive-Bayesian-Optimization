@@ -10,6 +10,9 @@ person and reports the objective values back:
         client.start(study)
         while (design := client.next_design()) is not None:
             client.report(evaluate_with_participant(design.values))
+
+A person can refuse a design (``refuse()``) or change it (``report(values, used=settings)``), and an
+outcome can have a limit (``Limit``).
 """
 
 from __future__ import annotations
@@ -106,6 +109,31 @@ class Objective:
         }
 
 
+@dataclass(frozen=True)
+class Limit:
+    """An outcome that should stay at or above ``minimum`` and at or below ``maximum``, in its own units.
+
+    ``key`` names an objective, or a further outcome that is reported but not optimized. Only the
+    latter needs its range [low, high]. The limit steers the proposals, it guarantees no outcome.
+    """
+
+    key: str
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    low: Optional[float] = None
+    high: Optional[float] = None
+
+    def to_message(self) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"key": self.key}
+        if self.low is not None and self.high is not None:
+            payload["init"] = {"low": float(self.low), "high": float(self.high)}
+        if self.minimum is not None:
+            payload["min"] = float(self.minimum)
+        if self.maximum is not None:
+            payload["max"] = float(self.maximum)
+        return payload
+
+
 @dataclass
 class Study:
     """Everything the init message describes. ``config`` and ``extra`` pass further settings through.
@@ -126,13 +154,16 @@ class Study:
     config: Dict[str, Any] = field(default_factory=dict)
     extra: Dict[str, Any] = field(default_factory=dict)
     kernel_preset: Optional[str] = None  # None: the backend's default model; only for backend="botorch"
+    limits: List[Limit] = field(default_factory=list)  # only for backend="botorch"
 
     def validate(self) -> None:
         if not self.parameters or not self.objectives:
             raise ValueError("A study needs at least one parameter and one objective.")
-        keys = [p.key for p in self.parameters] + [o.key for o in self.objectives]
+        objective_keys = [o.key for o in self.objectives]
+        limited_outcomes = [limit for limit in self.limits if limit.key not in objective_keys]
+        keys = [p.key for p in self.parameters] + objective_keys + [limit.key for limit in limited_outcomes]
         if any(not isinstance(k, str) or not k.strip() for k in keys):
-            raise ValueError("Parameter and objective keys must be non-empty strings.")
+            raise ValueError("Parameter, objective and limit keys must be non-empty strings.")
         seen: Dict[str, str] = {}
         duplicates: List[str] = []
         for k in keys:
@@ -143,7 +174,7 @@ class Study:
             else:
                 seen[folded] = trimmed
         if duplicates:
-            raise ValueError(f"Keys must be unique across parameters and objectives: {sorted(set(duplicates))}")
+            raise ValueError(f"Keys must be unique across parameters, objectives and limits: {sorted(set(duplicates))}")
 
         reserved = list(FIXED_OBSERVATION_LOG_COLUMNS)
         ctx = self.extra.get("context") if isinstance(self.extra, Mapping) else None
@@ -163,6 +194,7 @@ class Study:
                 raise ValueError(f"'{item.key}' has low {item.low} > high {item.high}.")
             if isinstance(item, Parameter) and item.high == item.low:
                 raise ValueError(f"Parameter '{item.key}' needs low < high, got ({item.low}, {item.high}).")
+        self._validate_limits()
 
         preset_raw = self.config.get("kernelPreset") if "kernelPreset" in self.config else self.kernel_preset
         if preset_raw is not None:
@@ -210,6 +242,25 @@ class Study:
             for node in trail:
                 visit_state[node] = 2
 
+    def _validate_limits(self) -> None:
+        ranges = {o.key: (o.low, o.high) for o in self.objectives}
+        for limit in self.limits:
+            own_range = (limit.low, limit.high)
+            if limit.key in ranges:
+                if own_range != (None, None):
+                    raise ValueError(f"Limit '{limit.key}' names an objective, which already has a range: remove low and high.")
+                low, high = ranges[limit.key]
+            elif None in own_range or not all(map(math.isfinite, own_range)) or not limit.low < limit.high:
+                raise ValueError(f"Limit '{limit.key}' names no objective, so it needs its range, with finite low < high.")
+            else:
+                low, high = own_range
+            bounds = [bound for bound in (limit.minimum, limit.maximum) if bound is not None]
+            if not bounds:
+                raise ValueError(f"Limit '{limit.key}' needs a minimum or a maximum.")
+            if not all(low <= bound <= high for bound in bounds) or bounds != sorted(bounds):
+                raise ValueError(f"Limit '{limit.key}' needs minimum <= maximum within [{low:g}, {high:g}], "
+                                 f"got ({limit.minimum}, {limit.maximum}).")
+
     def init_message(self) -> Dict[str, Any]:
         self.validate()
         sampling = self.sampling_iterations
@@ -235,6 +286,8 @@ class Study:
             "objectives": [o.to_message() for o in self.objectives],
             "user": {"userId": str(self.user_id), "conditionId": str(self.condition_id), "groupId": str(self.group_id)},
         }
+        if self.limits:
+            message["limits"] = [limit.to_message() for limit in self.limits]
         message.update(self.extra)
         return message
 
@@ -248,7 +301,7 @@ class Design:
 
 
 class IboClient:
-    """One session with an iBO server: start(), then alternate next_design() and report().
+    """One session with an iBO server: start(), then alternate next_design() and report() or refuse().
 
     ``on_message`` is called with every server message (dict), including progress messages.
     Unknown message types are ignored, so newer servers can add messages.
@@ -266,7 +319,10 @@ class IboClient:
         self._sock: Optional[socket.socket] = None
         self._buffer = b""
         self._awaiting_report = False
-        self._objective_ranges: Dict[str, Tuple[float, float]] = {}  # of the started study
+        self._objective_ranges: Dict[str, Tuple[float, float]] = {}  # of the started study, limited outcomes included
+        self._parameter_ranges: Dict[str, Tuple[float, float]] = {}
+        self._has_limits = False
+        self._supports: List[str] = []  # optional features the server announces with every design
 
     # -- connection --------------------------------------------------------------------------
     def connect(self, connect_timeout: float = 30.0) -> "IboClient":
@@ -305,8 +361,10 @@ class IboClient:
         if message.get("type") != "init":
             raise ValueError("The init message needs \"type\": \"init\".")
         self._send(message)
-        self._objective_ranges = {o["key"]: (float(o["init"]["low"]), float(o["init"]["high"]))
-                                  for o in message.get("objectives") or [] if isinstance(o.get("init"), dict)}
+        limits = message.get("limits") or []
+        self._has_limits = bool(limits)
+        self._objective_ranges = _ranges((message.get("objectives") or []) + limits)
+        self._parameter_ranges = _ranges(message.get("parameters") or [])
 
     def next_design(self) -> Optional[Design]:
         """Block for the next design; None once the server reports that the study is finished."""
@@ -325,6 +383,9 @@ class IboClient:
                 if not isinstance(values, dict):
                     raise ProtocolError("Malformed 'parameters' message: 'values' is not an object.")
                 iteration = message.get("iteration")
+                self._supports = list(message.get("supports") or [])
+                if self._has_limits and "limits" not in self._supports:
+                    raise ProtocolError("The server ignores the study's limits. Update the iBO server.")
                 self._awaiting_report = True
                 return Design({str(k): float(v) for k, v in values.items()},
                               int(iteration) if iteration is not None else None)
@@ -336,20 +397,18 @@ class IboClient:
             elif kind == "tempCoverage":
                 self.sampling_progress = float(message.get("value"))
 
-    def report(self, values: Mapping[str, float]) -> None:
+    def report(self, values: Mapping[str, float], used: Optional[Mapping[str, float]] = None) -> None:
         """Send the objective values (in their own units) measured for the current design.
+
+        ``used`` holds the settings (in their own units) that the person changed before the measurement, or all
+        settings if they went back to an earlier design. The server then learns from these settings.
 
         Values the server would refuse (it ends the study then) raise a ValueError and are not sent: a missing or
         misspelt objective, or a value outside its range. Correct the values and report again.
         """
         if not self._awaiting_report:
             raise RuntimeError("There is no design to report on: call next_design() first.")
-        cleaned = {}
-        for key, value in values.items():
-            number = float(value)
-            if not math.isfinite(number):
-                raise ValueError(f"Objective '{key}' is not a finite number: {value!r}")
-            cleaned[str(key)] = number
+        cleaned = _finite_numbers("Objective", values)
         if self._objective_ranges:
             missing = [key for key in self._objective_ranges if key not in cleaned]
             unknown = [key for key in cleaned if key not in self._objective_ranges]
@@ -361,12 +420,33 @@ class IboClient:
                 if not low - 1e-9 <= number <= high + 1e-9:  # the server's tolerance
                     raise ValueError(f"Objective '{key}' is {number:g}, outside its range [{low:g}, {high:g}]. Widen the "
                                      "range in the study, or limit the value if that is how you want to count it.")
-        self._send({"type": "objectives", "values": cleaned})
+        message: Dict[str, Any] = {"type": "objectives", "values": cleaned}
+        if used:
+            self._require("parameters", "learn from settings that the person changed")
+            message["parameters"] = _finite_numbers("Parameter", used)
+            for key, number in message["parameters"].items():
+                low, high = self._parameter_ranges.get(key, (math.nan, math.nan))
+                if not low <= number <= high:
+                    raise ValueError(f"The used setting '{key}' = {number:g} names no parameter of the study, or lies outside "
+                                     f"its range [{low:g}, {high:g}].")
+        self._send(message)
+        self._awaiting_report = False
+
+    def refuse(self, reason: str = "") -> None:
+        """Tell the server that the person does not want the current design; next_design() returns another one."""
+        if not self._awaiting_report:
+            raise RuntimeError("There is no design to refuse: call next_design() first.")
+        self._require("refuse", "replace a refused design")
+        self._send({"type": "refuse", "reason": reason})
         self._awaiting_report = False
 
     def stop(self, reason: str = "") -> None:
         """End the study early; every completed evaluation stays logged."""
         self._send({"type": "stop", "reason": reason})
+
+    def _require(self, feature: str, purpose: str) -> None:
+        if feature not in self._supports:
+            raise RuntimeError(f"This iBO server cannot {purpose}. Update it and use the backend 'botorch'.")
 
     # -- framing -----------------------------------------------------------------------------
     def _send(self, message: Mapping[str, Any]) -> None:
@@ -398,6 +478,22 @@ class IboClient:
             if not chunk:
                 return None
             self._buffer += chunk
+
+
+def _ranges(items: List[Mapping[str, Any]]) -> Dict[str, Tuple[float, float]]:
+    """Key and range of the init message's parameters, objectives or limits that have a range."""
+    return {item["key"]: (float(item["init"]["low"]), float(item["init"]["high"]))
+            for item in items if isinstance(item.get("init"), dict)}
+
+
+def _finite_numbers(kind: str, values: Mapping[str, float]) -> Dict[str, float]:
+    cleaned = {}
+    for key, value in values.items():
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError(f"{kind} '{key}' is not a finite number: {value!r}")
+        cleaned[str(key)] = number
+    return cleaned
 
 
 def run_study(study: Study, evaluate: Callable[[Dict[str, float]], Mapping[str, float]],
