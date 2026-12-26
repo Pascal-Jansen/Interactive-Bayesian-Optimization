@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Pascal-Jansen/Interactive-Bayesian-Optimization/main/protocol/ibo-preferences-v1.schema.json",
+  "title": "Settings that a person approved for another system",
+  "description": "Holds no name, ID or rating. See protocol/README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "approved", "settings"],
+  "properties": {
+    "format": {"const": "ibo-preferences"},
+    "version": {"const": 1},
+    "approved": {"type": "string", "format": "date", "description": "Day on which the person approved these settings."},
+    "settings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "value"],
+        "properties": {
+          "key": {"type": "string", "minLength": 1, "description": "Unique name. Both systems need the same one."},
+          "label": {"type": "string", "description": "Name that the person read."},
+          "unit": {"type": "string", "description": "Unit of value, min and max. Systems do not convert units."},
+          "value": {"type": "number"},
+          "min": {"type": "number", "description": "The person's own limit. Never go below it."},
+          "max": {"type": "number", "description": "The person's own limit. Never go above it."},
+          "origin": {"enum": ["learned", "chosen"], "description": "Learned from ratings, or set by the person."}
+        }
+      }
+    }
+  }
+}

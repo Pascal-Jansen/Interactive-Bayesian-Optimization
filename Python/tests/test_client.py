@@ -349,6 +349,22 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([h["iteration"] for h in history], [1, 2])
         self.assertEqual(history[1]["objectives"], {"usability": 20.0, "time": 0.2})
 
+    def test_run_study_starts_from_the_given_settings(self):
+        def script(send, receive):
+            receive()  # init
+            for size in (1.0, 2.0):
+                send({"type": "parameters", "values": {"size": size, "contrast": 0.1}, "supports": ["parameters"]})
+                receive()
+            send({"type": "optimization_finished"})
+
+        server = ScriptedServer(script)
+        history = run_study(make_study(), lambda d: {"usability": d["size"] * 10, "time": 1}, port=server.port,
+                            timeout=10, start={"size": 0.5})
+        server.join()
+        self.assertEqual([h["parameters"] for h in history], [{"size": 0.5, "contrast": 0.1}, {"size": 2.0, "contrast": 0.1}])
+        self.assertEqual(history[0]["objectives"]["usability"], 5)
+        self.assertEqual([m.get("parameters") for m in server.received[1:]], [{"size": 0.5}, None])
+
 
 if __name__ == "__main__":
     unittest.main()
