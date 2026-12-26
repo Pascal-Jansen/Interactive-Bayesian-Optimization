@@ -11,6 +11,9 @@
       "$ref": "#/$defs/objectives"
     },
     {
+      "$ref": "#/$defs/refuse"
+    },
+    {
       "$ref": "#/$defs/stop"
     },
     {
@@ -179,6 +182,59 @@
           "description": "CABOP scalarized multi-objective weight"
         }
       }
+    },
+    "limit": {
+      "type": "object",
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "init": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "low",
+            "high"
+          ],
+          "properties": {
+            "low": {
+              "type": "number"
+            },
+            "high": {
+              "type": "number"
+            }
+          }
+        },
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "min"
+          ]
+        },
+        {
+          "required": [
+            "max"
+          ]
+        }
+      ]
     },
     "config": {
       "type": "object",
@@ -405,6 +461,15 @@
             "$ref": "#/$defs/objective"
           }
         },
+        "limits": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/limit"
+          }
+        },
         "user": {
           "$ref": "#/$defs/user"
         },
@@ -448,6 +513,33 @@
         },
         "values": {
           "$ref": "#/$defs/values"
+        },
+        "parameters": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/values"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "refuse": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "refuse"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -484,6 +576,12 @@
         "iteration": {
           "type": "integer",
           "minimum": 1
+        },
+        "supports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

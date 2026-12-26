@@ -56,8 +56,10 @@ docs/           architecture, validation, guides
 | Behavior, telemetry, physiology (implicit) | Same as above: available |
 | Pairwise choice ("A or B?") | Preferential BO (BoTorch `PairwiseGP`): new |
 | Direct manipulation (slider along a proposed line) | Sequential line search (Koyama et al., SIGGRAPH 2017): new |
-| Designer steering (lock, propose, veto) | User-steered BO: new |
-| Comfort and safety limits | Constrained / safe BO: new |
+| Participant's own choice (refuse, change, go back) | BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
+| Designer steering (lock, propose) | User-steered BO: new |
+| Comfort and performance limits | Constrained BO and MOBO: available in the protocol and the Python client; Unity and Unreal: new |
+| Safety limits that hold in every trial | Safe BO: new |
 
 The new methods need client-driven commands (`suggest`, `observe`) from protocol v2. Also open for v2:
 clients ignoring unknown server messages (the Unity and Unreal integrations still reject them), and an `error` message.

@@ -25,6 +25,7 @@ from _stubs import (  # noqa: E402
     assert_hardened_listener,
     install_stub_modules,
     json_line as _json_line,
+    protocol_module,
     reset_protocol_state,
     run_main_recording_listener,
 )
@@ -140,7 +141,7 @@ class MoboTests(unittest.TestCase):
         ]
 
         x = FakeTensor([0.123456789])
-        y = mobo.objective_function(conn=conn, x_tensor=x, iteration=1)
+        _, y = mobo.objective_function(conn=conn, x_tensor=x, iteration=1)
 
         np.testing.assert_allclose(y.numpy(), np.array([0.6, 0.6, -0.8]), atol=1e-12)
         self.assertGreaterEqual(len(conn.sent), 1)
@@ -164,7 +165,7 @@ class MoboTests(unittest.TestCase):
                     reset_protocol_state()
                     conn = _FakeConn([_json_line({"type": "objectives", "values": {"o0": 2.5, "o1": raw}})])
                     try:
-                        got = ("value", mobo.objective_function(conn, FakeTensor([0.5]), 1).tolist())
+                        got = ("value", mobo.objective_function(conn, FakeTensor([0.5]), 1)[1].tolist())
                     except ValueError as e:
                         got = ("error", str(e))
                     kind, want = legacy_outcome("o1", raw, lo, hi, minflag)
@@ -262,7 +263,7 @@ class MoboTests(unittest.TestCase):
             mobo.objective_function(conn=conn, x_tensor=FakeTensor([0.2]), iteration=1)
 
     def test_recv_objectives_blocking_skips_non_objective_messages(self):
-        mobo = load_mobo_module()
+        load_mobo_module()
         conn = _FakeConn(
             [
                 _json_line({"type": "coverage", "value": 1.0}),
@@ -270,18 +271,18 @@ class MoboTests(unittest.TestCase):
                 _json_line({"type": "objectives", "values": {"a": 1.25}}),
             ]
         )
-        msg = mobo.recv_objectives_blocking(conn)
+        msg = protocol_module().recv_objectives_blocking(conn)
         self.assertEqual(msg, {"a": 1.25})
 
     def test_recv_objectives_blocking_skips_non_dict_messages(self):
-        mobo = load_mobo_module()
+        load_mobo_module()
         conn = _FakeConn(
             [
                 b'["not-a-dict"]\n',
                 _json_line({"type": "objectives", "values": {"a": 2.5}}),
             ]
         )
-        msg = mobo.recv_objectives_blocking(conn)
+        msg = protocol_module().recv_objectives_blocking(conn)
         self.assertEqual(msg, {"a": 2.5})
 
     def test_load_data_normalized_native_flips_min_objectives(self):
@@ -828,11 +829,11 @@ class MoboTests(unittest.TestCase):
         self.assertEqual([r[1] for r in hv_rows], ["1", "2", "3", "4"])
 
     def test_objectives_decode_utf8_split_across_chunks(self):
-        mobo = load_mobo_module()
+        load_mobo_module()
         payload = '{"type":"objectives","values":{"Übersicht":1.0}}\n'.encode("utf-8")
         cut = payload.index("Ü".encode("utf-8")) + 1  # inside the two-byte character
         conn = _FakeConn([payload[:cut], payload[cut:]])
-        values = mobo.recv_objectives_blocking(conn)
+        values = protocol_module().recv_objectives_blocking(conn)
         self.assertEqual(list(values), ["Übersicht"])
 
     def test_main_listens_on_loopback_only_and_stops_after_connect(self):

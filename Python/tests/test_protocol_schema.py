@@ -11,7 +11,7 @@ _CORE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _CORE_DIR not in sys.path:
     sys.path.insert(0, _CORE_DIR)
 
-from interactive_bo import IboClient, Objective, Parameter, Study  # noqa: E402
+from interactive_bo import IboClient, Limit, Objective, Parameter, Study  # noqa: E402
 
 try:
     import jsonschema
@@ -56,6 +56,7 @@ SERVER_MESSAGES = [
     {"type": "tempCoverage", "value": 0.25},
     {"type": "parameters", "values": {"ColorR": 0.4, "Size": 1.2}, "iteration": 3},
     {"type": "parameters", "values": {"ColorR": 0.4}},
+    {"type": "parameters", "values": {"ColorR": 0.4}, "iteration": 3, "supports": ["limits", "refuse", "parameters"]},
     {"type": "coverage", "value": 12.5},
     {"type": "optimization_finished"},
 ]
@@ -94,14 +95,18 @@ class SchemaTests(unittest.TestCase):
         study = Study([Parameter("size", 0.2, 2.0)], [Objective("rating", 1, 7), Objective("time", 0, 9, minimize=True)],
                       backend="dbo", config={"dboInitialAlpha": 0.98},
                       extra={"context": {"enabled": True, "embeddingSource": "manual",
-                                         "contexts": [{"key": "car", "embedding": [0.1, 0.2]}]}})
+                                         "contexts": [{"key": "car", "embedding": [0.1, 0.2]}]}},
+                      limits=[Limit("rating", minimum=4), Limit("errors", maximum=2, low=0, high=10)])
         client = IboClient()
         client._sock = _RecordingSocket()
         client.start(study)
-        client._awaiting_report = True  # as after next_design()
-        client.report({"rating": 5, "time": 2.5})
+        client._supports = ["refuse", "parameters"]  # as after next_design()
+        client._awaiting_report = True
+        client.refuse("too large")
+        client._awaiting_report = True
+        client.report({"rating": 5, "time": 2.5, "errors": 1}, used={"size": 0.4})
         client.stop("participant left")
-        self.assertEqual([m["type"] for m in client._sock.lines], ["init", "objectives", "stop"])
+        self.assertEqual([m["type"] for m in client._sock.lines], ["init", "refuse", "objectives", "stop"])
         for message in client._sock.lines:
             with self.subTest(type=message["type"]):
                 self.assertValid(message)
@@ -122,6 +127,8 @@ class SchemaTests(unittest.TestCase):
             bad_flag,
             dict(UNITY_INIT, config=dict(UNITY_INIT["config"], optimizerBackend="hyperopt")),
             {"type": "objectives", "values": {"o": "high"}},
+            {"type": "objectives", "values": {"o": 1}, "parameters": {"x": "wide"}},
+            dict(UNITY_INIT, limits=[{"key": "Trust"}]),
             {"type": "parameters", "values": {"x": 1}, "iteration": 0},
             {"type": "tempCoverage", "value": 1.5},
         ):

@@ -12,6 +12,7 @@ from .client import (
     PROTOCOL_VERSION,
     Design,
     IboClient,
+    Limit,
     Objective,
     Parameter,
     ProtocolError,
@@ -30,7 +31,7 @@ from .sim_runner import (
 __version__ = "2.1.0"
 
 __all__ = [
-    "DEFAULT_HOST", "DEFAULT_PORT", "PROTOCOL_VERSION", "Design", "IboClient", "Objective", "Parameter",
+    "DEFAULT_HOST", "DEFAULT_PORT", "PROTOCOL_VERSION", "Design", "IboClient", "Limit", "Objective", "Parameter",
     "KERNEL_PRESETS",
     "ProtocolError", "ServerProcess", "Study", "default_backend_dir", "launch_server", "run_study",
     "MultiConditionEvaluator", "SimCondition", "aggregate_condition_scores", "run_multicondition_study",

@@ -288,8 +288,8 @@ def recv_json_message(conn, awaiting_objectives=False):
 
 
 def _refuse_early_objectives(conn):
-    """Objectives that arrive before their design was sent answer the previous design a second
-    time; taking them for the next one would shift every later row of the log."""
+    """Objectives (or a refusal) that arrive before their design was sent answer the previous design
+    a second time; taking them for the next one would shift every later row of the log."""
     while isinstance(conn, socket.SocketType) and select.select([conn], [], [], 0)[0]:
         chunk = conn.recv(RECV_CHUNK_BYTES)
         if not chunk:
@@ -302,6 +302,8 @@ def _refuse_early_objectives(conn):
             continue
         if isinstance(msg, dict) and msg.get("type") == "objectives":
             raise RuntimeError("Received objectives twice for one design. Send them exactly once per design.")
+        if isinstance(msg, dict) and msg.get("type") == "refuse":
+            raise RuntimeError("Received a refusal before its design was sent. Answer every design exactly once.")
 
 
 def ndjson_reader(conn):
@@ -312,8 +314,8 @@ def ndjson_reader(conn):
         yield msg
 
 
-def recv_objectives_blocking(conn):
-    """Block for Unity's next 'objectives' message and return its 'values' dict.
+def recv_reply_blocking(conn):
+    """Block for Unity's answer to a design: the next 'objectives' or 'refuse' message.
 
     Returns None when Unity closes the connection. Other message types are skipped (future
     Unity status messages must not break a backend), except 'stop', which raises
@@ -327,6 +329,8 @@ def recv_objectives_blocking(conn):
         if not isinstance(msg, dict):
             continue
         _raise_if_stop(msg)
+        if msg.get("type") == "refuse":
+            return msg
         if msg.get("type") != "objectives":
             continue
         values = msg.get("values")
@@ -335,7 +339,18 @@ def recv_objectives_blocking(conn):
         for name, value in values.items():
             if isinstance(value, bool):  # float() would read it as 0 or 1
                 raise ValueError(f"Objective '{name}' must be numeric, got {value!r}")
-        return values
+        return msg
+
+
+def recv_objectives_blocking(conn):
+    """The 'values' of recv_reply_blocking(), for backends that only learn from their own proposals."""
+    msg = recv_reply_blocking(conn)
+    if msg is None:
+        return None
+    if msg["type"] == "refuse" or msg.get("parameters"):
+        raise RuntimeError("This optimizer cannot replace a refused design or learn from settings other than "
+                           "the proposed ones. Use optimizerBackend 'botorch'.")
+    return msg["values"]
 
 # -------------------- init message parsing --------------------
 def parse_param_init(init_val):
@@ -485,6 +500,8 @@ def parse_keys(init_msg, n_parameters, n_objectives, log_columns):
     fixed columns of ObservationsPerEvaluation.csv: keys become columns next to them, and a
     duplicated column would break the log only after the sampling phase.
     """
+    if init_msg.get("limits"):  # bo.py and mobo.py read them first (person_choice.add_limited_outcomes)
+        raise ValueError("This optimizer does not support outcome limits. Use optimizerBackend 'botorch'.")
     parameters = init_msg.get("parameters", []) or []
     objectives = init_msg.get("objectives", []) or []
     parameter_names = [p.get("key") for p in parameters]

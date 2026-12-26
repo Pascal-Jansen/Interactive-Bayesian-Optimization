@@ -25,6 +25,7 @@ from _stubs import (  # noqa: E402
     assert_hardened_listener,
     install_stub_modules,
     json_line as _json_line,
+    protocol_module,
     reset_protocol_state,
     run_main_recording_listener,
 )
@@ -140,7 +141,7 @@ class BoTests(unittest.TestCase):
             bo.send_json_line(conn, {"type": "coverage", "value": 1.0})
 
     def test_recv_objectives_blocking_preserves_buffer_across_calls(self):
-        bo = load_bo_module()
+        load_bo_module()
         conn = _FakeConn(
             [
                 (
@@ -154,8 +155,8 @@ class BoTests(unittest.TestCase):
             ]
         )
 
-        first = bo.recv_objectives_blocking(conn)
-        second = bo.recv_objectives_blocking(conn)
+        first = protocol_module().recv_objectives_blocking(conn)
+        second = protocol_module().recv_objectives_blocking(conn)
         self.assertEqual(first, {"o0": 0.1})
         self.assertEqual(second, {"o0": 0.2})
 
@@ -240,7 +241,7 @@ class BoTests(unittest.TestCase):
                     reset_protocol_state()
                     conn = _FakeConn([_json_line({"type": "objectives", "values": {"o0": raw}})])
                     try:
-                        got = ("value", bo.objective_function(conn, FakeTensor([0.5]), 1).item())
+                        got = ("value", bo.objective_function(conn, FakeTensor([0.5]), 1)[1].item())
                     except ValueError as e:
                         got = ("error", str(e))
                     self.assertEqual(got, legacy_outcome("o0", raw, lo, hi, minflag))
@@ -686,11 +687,11 @@ class BoTests(unittest.TestCase):
         self.assertTrue(all(r[:3] == ["007", "01", "NA"] for r in rows), rows)
 
     def test_objectives_decode_utf8_split_across_chunks(self):
-        bo = load_bo_module()
+        load_bo_module()
         payload = '{"type":"objectives","values":{"Größe":1.0}}\n'.encode("utf-8")
         cut = payload.index("ö".encode("utf-8")) + 1  # inside the two-byte character
         conn = _FakeConn([payload[:cut], payload[cut:]])
-        values = bo.recv_objectives_blocking(conn)
+        values = protocol_module().recv_objectives_blocking(conn)
         self.assertEqual(list(values), ["Größe"])
 
     def test_main_pins_torch_threads_from_environment(self):

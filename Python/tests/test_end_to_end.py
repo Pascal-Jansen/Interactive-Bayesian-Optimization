@@ -18,22 +18,21 @@ if _CORE_DIR not in sys.path:
     sys.path.insert(0, _CORE_DIR)
 
 from interactive_bo import (  # noqa: E402
-    IboClient, Objective, Parameter, Study, launch_server, run_sim_warmstarted_study, run_study,
+    IboClient, Limit, Objective, Parameter, Study, launch_server, run_sim_warmstarted_study, run_study,
 )
 from interactive_bo.demo import STUDY_OBJECTIVES, STUDY_PARAMETERS, simulated_participant  # noqa: E402
 
 PYTHON = os.environ.get("IBO_TEST_PYTHON")
 
 
-def stack_available():
+def can_import(modules):
     if not PYTHON:
         return False
-    probe = subprocess.run([PYTHON, "-c", "import torch, botorch, gpytorch, moocore, pandas"],
-                           capture_output=True, timeout=300)
+    probe = subprocess.run([PYTHON, "-c", f"import {modules}"], capture_output=True, timeout=300)
     return probe.returncode == 0
 
 
-@unittest.skipUnless(stack_available(), "set IBO_TEST_PYTHON to an interpreter with the optimizer stack")
+@unittest.skipUnless(can_import("torch, botorch, gpytorch, moocore, pandas"), "set IBO_TEST_PYTHON to an interpreter with the optimizer stack")
 class EndToEndTests(unittest.TestCase):
     def run_and_check(self, study, evaluate, expected_designs):
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,6 +89,52 @@ class EndToEndTests(unittest.TestCase):
                       config={"rawSamples": 128, "numRestarts": 4})
         _, output = self.run_and_check(study, lambda d: {"score": 10.0 - (d["x"] - 0.5) ** 2}, 4)
         self.assertIn("iBO server: running backend 'bo'.", output)
+
+    def test_a_person_limits_refuses_and_changes_designs(self):
+        def outcomes(x):
+            return {"comfort": 1 - (x["speed"] - 0.8) ** 2, "duration": 5 - 4 * x["speed"], "errors": 10 * x["speed"]}
+
+        context = {"context": {"enabled": True, "embeddingSource": "learned", "currentContext": "rain",
+                               "contexts": [{"key": "rain"}, {"key": "sun"}]}}
+        cases = [(1, "botorch", {}), (2, "botorch", {}), (2, "botorch", context)]
+        if can_import("botorch_rs"):
+            cases += [(1, "botorch_rs", {}), (2, "botorch_rs", {})]
+        for i, (n_objectives, library, extra) in enumerate(cases):
+            objectives = [Objective("comfort", 0, 1), Objective("duration", 0, 5, minimize=True)][:n_objectives]
+            study = Study([Parameter("speed", 0, 1), Parameter("gap", 0, 10)], objectives, sampling_iterations=4,
+                          optimization_iterations=3, user_id="e2e", condition_id=f"person{i}", extra=extra,
+                          config={"rawSamples": 64, "numRestarts": 2}, limits=[Limit("errors", maximum=6, low=0, high=10)])
+            with self.subTest(n_objectives=n_objectives, library=library, context=bool(extra)), \
+                    tempfile.TemporaryDirectory() as tmp:
+                refused, trial = [], 0
+                with launch_server(python=PYTHON, log_root=tmp, ready_timeout=300, env={"BO_MODEL_LIBRARY": library}) as server, \
+                        IboClient(port=server.port, timeout=600) as client:
+                    client.start(study)
+                    while (design := client.next_design()) is not None:
+                        x = design.values
+                        if x["gap"] > 5 or (trial == 5 and 6 not in refused):
+                            refused.append(design.iteration)  # from both phases
+                            client.refuse("gap too large")
+                            continue
+                        trial += 1
+                        self.assertEqual(design.iteration, trial)
+                        used = {"speed": 0.25} if trial == 2 else {}
+                        measured = outcomes({**x, **used})
+                        client.report({key: measured[key] for key in [o.key for o in objectives] + ["errors"]}, used=used)
+                output = "\n".join(server.output)
+                logs = {}
+                for name in ("ObservationsPerEvaluation", "PersonChoices"):
+                    with open(pathlib.Path(tmp) / "e2e" / f"person{i}" / "run" / f"{name}.csv", newline="", encoding="utf-8") as f:
+                        logs[name] = list(csv.DictReader(f, delimiter=";"))
+                rows, choices = logs["ObservationsPerEvaluation"], logs["PersonChoices"]
+                self.assertEqual(len(rows), 7, output)
+                self.assertEqual(float(rows[1]["speed"]), 0.25)
+                self.assertEqual([int(c["Iteration"]) for c in choices if c["Choice"] == "refused"], refused)
+                self.assertEqual([c["Used speed"] for c in choices if c["Choice"] == "own settings"], ["0.25"])
+                self.assertIn(6, refused)
+                flagged = [row for row in rows if row["IsBest" if n_objectives == 1 else "IsPareto"] == "TRUE"]
+                self.assertTrue(flagged, output)
+                self.assertTrue(all(float(row["errors"]) <= 6 for row in flagged), flagged)
 
     def test_stopping_early_keeps_the_last_reported_trial(self):
         study = Study(STUDY_PARAMETERS, STUDY_OBJECTIVES, sampling_iterations=3, optimization_iterations=2,
