@@ -27,6 +27,7 @@ if _SCRIPT_DIR not in sys.path:
 import context_support
 import bo_kernels
 import bo_normalize
+import goal_weights
 # BoTorch or botorch-rust (BO_MODEL_LIBRARY), shared with bo.py and MetaTAF.
 import bo_library
 # Warm-start loading, model construction, context bookkeeping and the observation-log append,
@@ -93,6 +94,9 @@ CONTEXT_SETUP = None
 # GP kernel preset and optional hierarchical parameter gating (bo_kernels.py)
 KERNEL_PRESET = bo_kernels.DEFAULT_KERNEL_PRESET
 PARAMETER_GATES = ()
+
+# weighted goal that the client may change during the study (goal_weights.py); None => Pareto front
+GOAL = None
 
 # device
 tkwargs = {"dtype": torch.double, "device": torch.device("cpu")}
@@ -181,8 +185,13 @@ def denormalize_to_original_param(val01, lo, hi, decimals="log"):
 def denormalize_to_original_obj(v_m1p1, lo, hi, smaller_is_better):
     return bo_normalize.denormalize_to_original_obj(v_m1p1, lo, hi, smaller_is_better)
 
+def flag_column():
+    """'IsPareto', or 'IsBest' (the best tried design for the current goal) with a weighted goal."""
+    return 'IsPareto' if GOAL is None else 'IsBest'
+
+
 def fixed_observation_columns():
-    return botorch_common.fixed_observation_columns(CONTEXT_SETUP, 'IsPareto')
+    return botorch_common.fixed_observation_columns(CONTEXT_SETUP, flag_column())
 
 
 def expected_observation_columns():
@@ -229,6 +238,10 @@ def pareto_flags(outcomes):
     flags[flags] = is_non_dominated(objectives_within_limits(outcomes))
     return ['TRUE' if b else 'FALSE' for b in flags.tolist()]
 
+def best_flags(values, outcomes):
+    """'TRUE' for the design within the limits with the highest weighted ``values``, otherwise 'FALSE'."""
+    return GOAL.best_flags(as_objective_matrix(values), person_choice.within_limits(as_objective_matrix(outcomes), LIMITS))
+
 def normalize_param_column(col, lo, hi):
     return bo_normalize.normalize_param_column(col, lo, hi)
 
@@ -257,11 +270,12 @@ def objective_function(conn, x_tensor, iteration):
         values[name] = denormalize_to_original_param(x[i], lo, hi, decimals=None)
 
     payload = {"type": "parameters", "values": values, "iteration": int(iteration),
-               "supports": person_choice.SUPPORTS}
+               "supports": [*person_choice.SUPPORTS, goal_weights.SUPPORT]}
     print("Send parameters:", payload, flush=True)
     send_json_line(conn, payload)
 
-    answer = person_choice.receive_answer(conn, x, iteration, parameter_names, parameters_info, PROJECT_PATH)
+    answer = person_choice.receive_answer(conn, x, iteration, parameter_names, parameters_info, PROJECT_PATH,
+                                          on_message=GOAL and GOAL.handle_message)
     if answer is None:
         raise RuntimeError("No objectives received from Unity.")
     used, resp = answer
@@ -323,6 +337,7 @@ def generate_initial_data(conn, n_samples, hv_util=None, hvs=None):
                i+1, 'sampling', *observation_context_cells(), 'FALSE', *y_den, *x_den]
         append_csv_rows(obs_csv, [row])
         update_sampling_flags(obs_csv, train_obj)
+        save_goal(i + 1)
         send_json_line(conn, {"type": "tempCoverage", "value": float(i+1)/float(max(1,n_samples))})
         if hv_util is not None and hvs is not None:
             y_so_far = objectives_within_limits(torch.stack(train_obj, dim=0).to(dtype=torch.double))
@@ -339,11 +354,15 @@ def generate_initial_data(conn, n_samples, hv_util=None, hvs=None):
     return train_x, Y
 
 def update_sampling_flags(obs_csv, train_obj):
-    """IsPareto over the sampling rows so far: correct after every row, however the run ends."""
-    flags = pareto_flags(torch.stack(train_obj, dim=0).to(dtype=torch.double))
+    """IsPareto over the sampling rows so far: correct after every row, however the run ends.
+
+    With a weighted goal, IsBest marks the highest weighted rating: there is no model yet.
+    """
+    outcomes = torch.stack(train_obj, dim=0).to(dtype=torch.double)
+    flags = pareto_flags(outcomes) if GOAL is None else best_flags(outcomes, outcomes)
     df = read_observation_log(obs_csv)
     if len(df) >= len(flags):
-        df.loc[df.index[:len(flags)], 'IsPareto'] = flags
+        df.loc[df.index[:len(flags)], flag_column()] = flags
         write_dataframe_csv(obs_csv, df)
 
 def load_data():
@@ -440,15 +459,20 @@ def reference_point(num_objs):
 def optimize_qnehvi(model, sampler, X_baseline):
     if X_baseline.dim() == 3:
         X_baseline = X_baseline[0]
-    acq = qLogNoisyExpectedHypervolumeImprovement(
-        model=model,
-        ref_point=ref_point.tolist(),
-        X_baseline=X_baseline,
-        sampler=sampler,
-        prune_baseline=True,
-        **person_choice.acquisition_options(
-            NUM_OBJS, len(objectives_info), LIMITS, REFUSED_DESIGNS, MODEL_LIBRARY),
-    )
+    options = person_choice.acquisition_options(
+        NUM_OBJS, len(objectives_info), LIMITS, REFUSED_DESIGNS, MODEL_LIBRARY)
+    if GOAL is None:
+        acq = qLogNoisyExpectedHypervolumeImprovement(
+            model=model,
+            ref_point=ref_point.tolist(),
+            X_baseline=X_baseline,
+            sampler=sampler,
+            prune_baseline=True,
+            **options,
+        )
+    else:
+        acq = GOAL.acquisition(bo_library.namespace(MODEL_LIBRARY), model, sampler, X_baseline,
+                               options.get("constraints"))
     candidates, _ = optimize_acqf(
         acq_function=acq,
         bounds=problem_bounds,
@@ -468,15 +492,30 @@ def optimize_qnehvi(model, sampler, X_baseline):
     return candidates.detach()
 
 # -------------------- logging --------------------
-def save_xy(x_sample, y_sample, iteration):
-    """Log the newest evaluation to ObservationsPerEvaluation.csv; returns its Iteration."""
+def save_goal(iteration):
+    """Log the goal that held when the evaluation's ratings arrived (weighted goal only)."""
+    if GOAL is not None:
+        append_csv_rows(os.path.join(PROJECT_PATH, goal_weights.LOG_FILENAME),
+                        [[iteration, *GOAL.weights]], header=["Iteration", *GOAL.names])
+
+def save_xy(x_sample, y_sample, iteration, model=None):
+    """Log the newest evaluation to ObservationsPerEvaluation.csv; returns its Iteration.
+
+    ``model`` is needed with a weighted goal only: IsBest marks the tried design with the highest
+    predicted value for the current goal, which one lucky noisy rating cannot decide alone.
+    """
+    def flags(y, ctx_mask):
+        if GOAL is not None:
+            return best_flags(model.posterior(x_sample).mean, y)
+        # Only current-context observations compete for the Pareto front; warm-start
+        # rows from other contexts inform the model but are not part of this run.
+        return pareto_flags(as_objective_matrix(y)[ctx_mask])
+
     return botorch_common.append_optimization_observation(
         os.path.join(PROJECT_PATH, "ObservationsPerEvaluation.csv"), x_sample, y_sample,
         context_setup=CONTEXT_SETUP, parameters_info=parameters_info, objectives_info=objectives_info,
         id_cells=[USER_ID, CONDITION_ID, GROUP_ID], expected_columns=expected_observation_columns(),
-        # Only current-context observations compete for the Pareto front; warm-start
-        # rows from other contexts inform the model but are not part of this run.
-        flag_column='IsPareto', current_context_flags=lambda y, ctx_mask: pareto_flags(as_objective_matrix(y)[ctx_mask]),
+        flag_column=flag_column(), current_context_flags=flags,
     )
 
 def save_hypervolume_to_file(hvs, iteration):
@@ -525,6 +564,7 @@ def mobo_execute(conn, seed, iterations, initial_samples):
         raise ValueError(f"Training Y has wrong objective count: got {train_y.shape[1]}, expected {len(objectives_info)}")
 
     mll, model = initialize_model(train_x, train_y)
+    fitted = False
 
     if WARM_START:
         volume = current_context_hypervolume(hv_util, train_x, train_y)
@@ -541,7 +581,8 @@ def mobo_execute(conn, seed, iterations, initial_samples):
         new_y = None
         while new_y is None:
             t0 = time.time()
-            botorch_common.fit_model(fit_gpytorch_mll, mll)
+            if not fitted:
+                botorch_common.fit_model(fit_gpytorch_mll, mll)
             sampler = SobolQMCNormalSampler(sample_shape=torch.Size([MC_SAMPLES]), seed=SEED)
             new_x = optimize_qnehvi(model, sampler, X_baseline=acquisition_baseline(train_x))
             t_elapsed = time.time() - t0
@@ -551,6 +592,7 @@ def mobo_execute(conn, seed, iterations, initial_samples):
             if new_y is None:  # refused: propose another design for the same iteration
                 REFUSED_DESIGNS.append(new_x)
                 mll, model = initialize_model(train_x, train_y)
+                fitted = False
         new_x = new_x.unsqueeze(0)
         if CONTEXT_SETUP is not None:
             new_x = context_support.append_task_column(new_x, CONTEXT_SETUP.current_index)
@@ -559,10 +601,16 @@ def mobo_execute(conn, seed, iterations, initial_samples):
 
         volume = current_context_hypervolume(hv_util, train_x, train_y)
         hvs.append(volume)
+        if GOAL is not None:  # IsBest needs the fitted model
+            mll, model = initialize_model(train_x, train_y)
+            botorch_common.fit_model(fit_gpytorch_mll, mll)
+            fitted = True
+            save_goal(iteration)
         # The metric row carries the same Iteration as the evaluation's observation row.
-        save_hypervolume_to_file(hvs, save_xy(train_x, train_y, it))
+        save_hypervolume_to_file(hvs, save_xy(train_x, train_y, it, model))
         send_json_line(conn, {"type": "coverage", "value": float(volume)})
-        mll, model = initialize_model(train_x, train_y)
+        if GOAL is None:
+            mll, model = initialize_model(train_x, train_y)
 
     send_json_line(conn, {"type": "optimization_finished"})
     return hvs, train_x, train_y
@@ -574,7 +622,7 @@ def main():
     global WARM_START, CSV_PATH_PARAMETERS, CSV_PATH_OBJECTIVES, WARM_START_OBJECTIVE_FORMAT
     global USER_ID, CONDITION_ID, GROUP_ID, USER_LOG_ID, CONDITION_LOG_ID
     global parameter_names, objective_names, parameters_info, objectives_info
-    global CONTEXT_SETUP, KERNEL_PRESET, PARAMETER_GATES, LIMITS
+    global CONTEXT_SETUP, KERNEL_PRESET, PARAMETER_GATES, LIMITS, GOAL
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     configure_listener_socket(s)
@@ -630,6 +678,10 @@ def main():
         CONTEXT_SETUP = context_support.parse_context_config(init_msg)  # adds a log column
         outcomes_msg = person_choice.add_limited_outcomes(init_msg)
         n_limited_only = len(outcomes_msg["objectives"]) - len(init_msg.get("objectives") or [])
+        GOAL = None
+        goal_weighting = get_cfg_bool(cfg, goal_weights.CONFIG_KEY, default=False)
+        if goal_weighting and CONTEXT_SETUP is not None:
+            raise ValueError("goalWeighting cannot be combined with contextual optimization.")
         parameters, objectives, parameter_names, objective_names = parse_keys(
             outcomes_msg, PROBLEM_DIM, NUM_OBJS + n_limited_only, fixed_observation_columns())
         parameters_info = [parse_param_init(p.get("init")) for p in parameters]
@@ -638,6 +690,8 @@ def main():
         validate_parameter_bounds(parameter_names, parameters_info, "BoTorch")
         validate_objective_bounds(objective_names, objectives_info)
         LIMITS = person_choice.parse_limits(init_msg, objective_names, objectives_info)
+        if goal_weighting:
+            GOAL = goal_weights.Goal(objectives[:NUM_OBJS], objective_names[:NUM_OBJS])
 
         # RunInfo.json records the settings of the model that runs; contexts have their own model.
         KERNEL_PRESET, PARAMETER_GATES = bo_kernels.DEFAULT_KERNEL_PRESET, ()
@@ -666,6 +720,7 @@ def main():
             N_INITIAL=N_INITIAL, SEED=SEED, PROBLEM_DIM=PROBLEM_DIM, NUM_OBJS=NUM_OBJS,
             SOCKET_TIMEOUT_SEC=SOCKET_TIMEOUT_SEC, WARM_START_OBJECTIVE_FORMAT=WARM_START_OBJECTIVE_FORMAT,
             KERNEL_PRESET=KERNEL_PRESET, PARAMETER_GATES=len(PARAMETER_GATES),
+            GOAL=GOAL and dict(zip(GOAL.names, GOAL.weights)),
             MODEL_LIBRARY=bo_library.describe(MODEL_LIBRARY_INFO),
         ), flush=True)
 

@@ -72,6 +72,44 @@ namespace BayesianOptimization.Tests.EditMode
         }
 
         [Test]
+        public void SetGoalWeightsUpdatesTheObjectivesAndRefusesUnusableGoals()
+        {
+            var target = new GameObject("GoalWeightingTest");
+            try
+            {
+                var manager = target.AddComponent<BoForUnityManager>();
+                manager.optimizerBackend = BoForUnityManager.OptimizerBackend.BoTorch;
+                manager.parameters = new List<ParameterEntry> { new ParameterEntry("pace", new ParameterArgs(0f, 1f)) };
+                manager.objectives = new List<ObjectiveEntry>
+                {
+                    new ObjectiveEntry("comfort", new ObjectiveArgs(1f, 7f, false, 1)),
+                    new ObjectiveEntry("learning", new ObjectiveArgs(1f, 7f, false, 1))
+                };
+                var goal = new Dictionary<string, float> { { "comfort", 0f }, { "learning", 2f } };
+                Assert.Throws<System.InvalidOperationException>(() => manager.SetGoalWeights(goal));
+
+                manager.goalWeighting = true;
+                Assert.That(BoConfigValidator.GetErrors(manager), Is.Empty);
+                manager.SetGoalWeights(goal);
+                Assert.That(manager.objectives[0].value.goalWeight, Is.EqualTo(0f));
+                Assert.That(manager.objectives[1].value.goalWeight, Is.EqualTo(2f));
+
+                Assert.Throws<System.ArgumentException>(() => manager.SetGoalWeights(
+                    new Dictionary<string, float> { { "comfort", 1f } }));
+                Assert.Throws<System.ArgumentException>(() => manager.SetGoalWeights(
+                    new Dictionary<string, float> { { "comfort", 0f }, { "learning", 0f } }));
+                Assert.That(manager.objectives[1].value.goalWeight, Is.EqualTo(2f));
+
+                manager.objectives[1].value.goalWeight = 0f;
+                Assert.That(string.Join(" | ", BoConfigValidator.GetErrors(manager)), Does.Contain("Goal Weights"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+
+        [Test]
         public void ValidatesHierarchicalParameterGatingAndKernelPresetNormalization()
         {
             var target = new GameObject("GateValidationTest");

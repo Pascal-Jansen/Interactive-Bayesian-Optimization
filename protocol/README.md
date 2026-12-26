@@ -71,7 +71,7 @@ logistic switch). CABOP also reads `group` (string), `tolerance` (fraction of th
 
 **Objective**: `key` (unique, distinct from parameter keys), `init: {"low", "high", "minimize"}` with
 `low <= high` and `minimize` 0 (larger is better) or 1 (smaller is better). CABOP's scalarized
-multi-objective mode also reads `weight` (above 0, default 1).
+multi-objective mode (above 0) and `goalWeighting` (0 or more) also read `weight` (default 1).
 
 **Limit**: `key`, and `min`, `max` or both, in the outcome's own units and within its range. The key names an
 objective, or a further outcome, such as the number of errors, that is measured but not optimized. Such an outcome
@@ -88,6 +88,7 @@ Older clients may send `init` as a string, `"low,high"` or `"low,high,minimize"`
 |---|---|---|---|
 | `optimizerBackend` | `"botorch"` | all | `botorch`, `cabop`, `meta-taf` or `dbo` |
 | `kernelPreset` | `"default"` | botorch | GP covariance preset (`default`, `matern52_ard`, `matern32_ard`, `matern12_ard`, `matern32_dimscaled_ard`, `matern32_iso`, `rq_iso`, `shared_add_matern32`, `shared_add_inter_matern32`) |
+| `goalWeighting` | `false` | botorch, 2 or more objectives | Optimize the weighted sum of the objectives instead of the Pareto front; a `goal` message changes the weights. Not with `context`. |
 | `nParameters`, `nObjectives` | required | all | Must equal the array lengths |
 | `numSamplingIterations` | 2·(nParameters+1) | all | Initial space-filling designs (Unity and the Python client send 2·(n+1); a server that receives no value uses 5) |
 | `numOptimizationIterations` | 10 | all | Model-based designs after sampling |
@@ -124,6 +125,14 @@ The server logs refusals and changed settings in `PersonChoices.csv`. `refuse`, 
 need the `botorch` optimizer. Its server lists them in `supports` (below); do not send them to a server that does not.
 The other optimizers end the study with the reason in the console.
 
+### `goal`
+
+`{"type": "goal", "weights": {"<objective key>": number, ...}}`, only with `goalWeighting`: one weight of 0 or
+more for every objective, not all 0. The server scales them to sum to 1. A weight is the value of the objective's
+whole range (`low` to `high`), relative to the other objectives. Send it before the `objectives` of the current
+design: the next design then follows the new goal, and all earlier ratings stay in use. A goal sent while the server
+computes a design applies to the design after it. The server lists `goal` in `supports` when it understands this message.
+
 ### `stop`
 
 `{"type": "stop", "reason": "<text, optional>"}`
@@ -132,7 +141,7 @@ The other optimizers end the study with the reason in the console.
 
 | Message | Fields | Meaning |
 |---|---|---|
-| `parameters` | `values: {"<parameter key>": number}`, `iteration` (integer; every iBO server sends it, and the Unreal plugin requires it), `supports` (array of strings, optional) | The next design, in the parameters' own units within their bounds. `iteration` is the row's `Iteration` in `ObservationsPerEvaluation.csv`. `supports` names the optional parts this server understands: `limits`, `refuse`, `parameters` (used settings). |
+| `parameters` | `values: {"<parameter key>": number}`, `iteration` (integer; every iBO server sends it, and the Unreal plugin requires it), `supports` (array of strings, optional) | The next design, in the parameters' own units within their bounds. `iteration` is the row's `Iteration` in `ObservationsPerEvaluation.csv`. `supports` names the optional parts this server understands: `limits`, `refuse`, `parameters` (used settings), `goal`. |
 | `tempCoverage` | `value` (0..1) | Progress of the sampling phase; of the whole study with `cabop` |
 | `coverage` | `value` (number) | Hypervolume of the observed designs (several objectives) or best objective value (one) |
 | `optimization_finished` | | No further designs; the server closes the connection |

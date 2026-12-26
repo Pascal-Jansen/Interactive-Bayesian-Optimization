@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace BayesianOptimization.Scripts
 {
@@ -176,6 +177,17 @@ namespace BayesianOptimization.Scripts
                 errors.Add(
                     $"Contextual optimization is only supported with the BoTorch backend (got {manager.optimizerBackend})."
                 );
+            }
+
+            if (manager.UsesGoalWeighting)
+            {
+                if (manager.contextualOptimization)
+                    errors.Add("Goal Weighting cannot be combined with contextual optimization.");
+                if (objectiveKeys.Count < 2)
+                    errors.Add("Goal Weighting requires at least 2 objectives.");
+                var weights = manager.objectives.Where(o => o?.value != null).Select(o => o.value.goalWeight).ToList();
+                if (weights.Any(w => !BoObjectiveMath.IsFinite(w) || w < 0f) || !weights.Any(w => w > 0f))
+                    errors.Add("The Goal Weights must be 0 or more, and at least one must be above 0.");
             }
 
             if (objectiveKeys.Count > 0)

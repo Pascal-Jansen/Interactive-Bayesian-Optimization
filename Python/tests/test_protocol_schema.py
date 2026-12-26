@@ -56,7 +56,7 @@ SERVER_MESSAGES = [
     {"type": "tempCoverage", "value": 0.25},
     {"type": "parameters", "values": {"ColorR": 0.4, "Size": 1.2}, "iteration": 3},
     {"type": "parameters", "values": {"ColorR": 0.4}},
-    {"type": "parameters", "values": {"ColorR": 0.4}, "iteration": 3, "supports": ["limits", "refuse", "parameters"]},
+    {"type": "parameters", "values": {"ColorR": 0.4}, "iteration": 3, "supports": ["limits", "refuse", "parameters", "goal"]},
     {"type": "coverage", "value": 12.5},
     {"type": "optimization_finished"},
 ]
@@ -100,13 +100,15 @@ class SchemaTests(unittest.TestCase):
         client = IboClient()
         client._sock = _RecordingSocket()
         client.start(study)
-        client._supports = ["refuse", "parameters"]  # as after next_design()
+        client._supports = ["refuse", "parameters", "goal"]  # as after next_design()
         client._awaiting_report = True
         client.refuse("too large")
         client._awaiting_report = True
+        client._goal_keys = ["rating", "time"]  # as with Study.goal_weights
+        client.set_goal({"rating": 1, "time": 0})
         client.report({"rating": 5, "time": 2.5, "errors": 1}, used={"size": 0.4})
         client.stop("participant left")
-        self.assertEqual([m["type"] for m in client._sock.lines], ["init", "refuse", "objectives", "stop"])
+        self.assertEqual([m["type"] for m in client._sock.lines], ["init", "refuse", "goal", "objectives", "stop"])
         for message in client._sock.lines:
             with self.subTest(type=message["type"]):
                 self.assertValid(message)
@@ -131,6 +133,7 @@ class SchemaTests(unittest.TestCase):
             dict(UNITY_INIT, limits=[{"key": "Trust"}]),
             {"type": "parameters", "values": {"x": 1}, "iteration": 0},
             {"type": "tempCoverage", "value": 1.5},
+            {"type": "goal", "weights": {"o": -1}},
         ):
             with self.subTest(message=str(message)[:60]):
                 self.assertInvalid(message)

@@ -113,13 +113,14 @@ def within_limits(outcomes, limits):
 
 
 # -------------------- the answer to a design --------------------
-def receive_answer(conn, design, iteration, parameter_names, parameters_info, log_folder):
+def receive_answer(conn, design, iteration, parameter_names, parameters_info, log_folder, on_message=None):
     """Wait for the answer to a proposed design (numpy, [0,1]).
 
     Returns (used design, objective values). The used design is the proposal unless the person used
     other settings. (design, None) means that the person refused it, None that the client is gone.
+    ``on_message`` receives other messages that arrive first, such as goal changes.
     """
-    reply = recv_reply_blocking(conn)
+    reply = recv_reply_blocking(conn, on_message)
     if reply is None:
         return None
     proposed = {name: bo_normalize.denormalize_to_original_param(x, lo, hi)

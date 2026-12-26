@@ -110,6 +110,7 @@ Several scientific publications have built upon **Bayesian Optimization for Unit
   * [8.15 Dynamic BO (DBO): Optimizing a Drifting Objective](#815-dynamic-bo-dbo-optimizing-a-drifting-objective)
   * [8.16 Model Library: BoTorch or botorch-rust](#816-model-library-botorch-or-botorch-rust)
   * [8.17 Kernel Presets and Dependent Parameters](#817-kernel-presets-and-dependent-parameters)
+  * [8.18 Goals That Change During a Study](#818-goals-that-change-during-a-study)
 * [9. Troubleshooting](#9-troubleshooting)
 * [10. System Architecture](#10-system-architecture)
 * [11. Portability to Your Own Project](#11-portability-to-your-own-project)
@@ -1298,6 +1299,37 @@ still proposes a value for every parameter, and the logs contain the values as p
 
 `SharedAddMatern32`, `SharedAddInterMatern32` and all gates run on BoTorch only. With the botorch-rust model library
 ([8.16](#816-model-library-botorch-or-botorch-rust)) such a run falls back to BoTorch with a message in the Console.
+
+<br>
+
+### 8.18 Goals That Change During a Study
+
+With several objectives, the BoTorch backend searches for the Pareto front. When the person has a goal, such as "mostly
+comfort, some learning", enable **Goal Weighting** (section **Optimizer Backend**; `goalWeighting` in the protocol,
+`goal_weights` in the Python client) and set the **Goal Weight** of each objective. The optimizer then searches for the
+design with the highest weighted sum.
+
+The person rates every objective after every design, and each objective has its own model. When the goal changes, only
+the weights change, so all earlier ratings stay in use and no new sampling phase is needed:
+
+```csharp
+BoForUnityManager.Instance.SetGoalWeights(new Dictionary<string, float> { { "comfort", 0.2f }, { "learning", 0.8f } });
+```
+
+* Call it before the ratings of the current design are submitted. The next design then follows the new goal; a later
+  call takes effect one design later.
+* A weight is the value of the objective's whole range (Lower to Upper Bound), relative to the other objectives.
+  Weights are scaled to sum to 1. An objective with weight 0 is still rated, so that it can be used later.
+* `ObservationsPerEvaluation.csv` has the column `IsBest` instead of `IsPareto`. It marks the tried design with the
+  highest predicted value for the current goal, and the final design round shows this design. During sampling, it marks
+  the highest weighted rating.
+* `GoalWeightsPerEvaluation.csv` lists the weights that held when each evaluation was rated.
+* It needs at least two objectives and cannot be combined with contextual optimization. Unreal's plugin has no function
+  for it yet.
+
+A Python study can combine a goal with limits and refused designs. `IsBest` then only counts designs within the limits.
+
+With **Warm Start**, ratings from an earlier session under another goal can be reused in the same way.
 
 <br>
 

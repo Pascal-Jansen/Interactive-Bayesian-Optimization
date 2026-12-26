@@ -208,6 +208,10 @@ namespace BayesianOptimization
                  "and 'SharedAddInterMatern32' improve uncertainty calibration and high-d / noisy Likert accuracy.")]
         public BoTorchKernelPreset botorchKernelPreset = BoTorchKernelPreset.Default;
 
+        [Tooltip("Optimize the weighted sum of the objectives (Goal Weight of each objective) instead of the Pareto " +
+                 "front. SetGoalWeights changes the weights during the study; earlier ratings stay in use.")]
+        public bool goalWeighting = false;
+
         public CabopObjectiveMode cabopObjectiveMode = CabopObjectiveMode.SingleObjective;
         public bool cabopUseCostAwareAcquisition = true;
         public CabopUpdateRule cabopUpdateRule = CabopUpdateRule.Actual;
@@ -958,6 +962,30 @@ namespace BayesianOptimization
             if (!perfectRatingInInitialRounds && currentIteration - 1 <= initialRounds)
                 return false;
             return IsPerfectRating();
+        }
+
+        /// <summary>True when the selected backend optimizes a weighted goal (BoTorch only).</summary>
+        public bool UsesGoalWeighting => goalWeighting && optimizerBackend == OptimizerBackend.BoTorch;
+
+        /// <summary>
+        /// Changes the goal of a study with <see cref="goalWeighting"/>: one weight of 0 or more for each objective
+        /// key, at least one above 0. All earlier ratings stay in use. Call it before the ratings of the current
+        /// design are submitted (<see cref="OptimizationStart"/>), so that the next design already follows the new
+        /// goal; a later call takes effect one design later.
+        /// </summary>
+        public void SetGoalWeights(IReadOnlyDictionary<string, float> weights)
+        {
+            if (!UsesGoalWeighting)
+                throw new InvalidOperationException("Enable Goal Weighting (BoTorch backend) before changing the goal.");
+            if (weights == null || weights.Count != objectives.Count || objectives.Any(o => !weights.ContainsKey(o.key)))
+                throw new ArgumentException("The goal needs one weight for each objective key.", nameof(weights));
+            if (weights.Values.Any(w => !BoObjectiveMath.IsFinite(w) || w < 0f) || !weights.Values.Any(w => w > 0f))
+                throw new ArgumentException("Goal weights must be finite, 0 or more, and not all 0.", nameof(weights));
+
+            foreach (ObjectiveEntry objective in objectives)
+                objective.value.goalWeight = weights[objective.key];
+            if (socketNetwork != null)
+                socketNetwork.SendGoal();
         }
 
         public static int ComputeRecommendedSamplingIterations(int designParameterCount)
@@ -2212,6 +2240,9 @@ namespace BayesianOptimization
             public float upperBound = 0.0f;
             public bool smallerIsBetter = false;
             [Min(0f)] public float cabopWeight = 1.0f;
+            [Min(0f)]
+            [Tooltip("Goal Weighting: value of this objective's whole range (Lower to Upper Bound) relative to the others.")]
+            public float goalWeight = 1.0f;
 
             /// <summary>
             /// ObjectiveArgs(): a constructor that creates an empty instance of the ObjectiveArgs class.

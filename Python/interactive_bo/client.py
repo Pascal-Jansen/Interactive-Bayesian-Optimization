@@ -63,6 +63,16 @@ FIXED_OBSERVATION_LOG_COLUMNS = (
 CONTEXT_LOG_COLUMN = "Context"
 
 
+def _check_goal(weights: Mapping[str, float], objective_keys: List[str]) -> Dict[str, float]:
+    """The weights as floats; ValueError unless every objective has a finite weight >= 0 with a sum above 0."""
+    cleaned = {str(key): float(value) for key, value in weights.items()}
+    if set(cleaned) != set(objective_keys):
+        raise ValueError(f"The goal needs one weight for each objective {list(objective_keys)}, got {list(cleaned)}.")
+    if any(not math.isfinite(value) or value < 0 for value in cleaned.values()) or not sum(cleaned.values()) > 0:
+        raise ValueError(f"Goal weights must be finite numbers >= 0 with a sum above 0, got {cleaned}.")
+    return cleaned
+
+
 class ProtocolError(RuntimeError):
     """The server broke the protocol or ended the session before the study finished."""
 
@@ -160,6 +170,9 @@ class Study:
     extra: Dict[str, Any] = field(default_factory=dict)
     kernel_preset: Optional[str] = None  # None: the backend's default model; only for backend="botorch"
     limits: List[Limit] = field(default_factory=list)  # only for backend="botorch"
+    # Weight per objective: optimize their weighted sum, which IboClient.set_goal() may change during the
+    # study. None: the Pareto front. Only for backend="botorch" with two or more objectives.
+    goal_weights: Optional[Mapping[str, float]] = None
 
     def validate(self) -> None:
         if not self.parameters or not self.objectives:
@@ -200,6 +213,11 @@ class Study:
             if isinstance(item, Parameter) and item.high == item.low:
                 raise ValueError(f"Parameter '{item.key}' needs low < high, got ({item.low}, {item.high}).")
         self._validate_limits()
+
+        if self.goal_weights is not None:
+            if self.backend != "botorch" or len(self.objectives) < 2:
+                raise ValueError('goal_weights needs backend="botorch" and at least two objectives.')
+            _check_goal(self.goal_weights, [o.key for o in self.objectives])
 
         preset_raw = self.config.get("kernelPreset") if "kernelPreset" in self.config else self.kernel_preset
         if preset_raw is not None:
@@ -282,13 +300,18 @@ class Study:
         })
         if self.kernel_preset is not None:
             config["kernelPreset"] = str(self.kernel_preset).strip().lower() or "default"
+        objectives = [o.to_message() for o in self.objectives]
+        if self.goal_weights is not None:
+            config["goalWeighting"] = True
+            for objective in objectives:
+                objective["weight"] = float(self.goal_weights[objective["key"]])
         config.update(self.config)
         message = {
             "type": "init",
             "protocolVersion": PROTOCOL_VERSION,
             "config": config,
             "parameters": [p.to_message() for p in self.parameters],
-            "objectives": [o.to_message() for o in self.objectives],
+            "objectives": objectives,
             "user": {"userId": str(self.user_id), "conditionId": str(self.condition_id), "groupId": str(self.group_id)},
         }
         if self.limits:
@@ -327,6 +350,7 @@ class IboClient:
         self._objective_ranges: Dict[str, Tuple[float, float]] = {}  # of the started study, limited outcomes included
         self._parameter_ranges: Dict[str, Tuple[float, float]] = {}
         self._has_limits = False
+        self._goal_keys: List[str] = []  # the objectives of a study with a weighted goal
         self._supports: List[str] = []  # optional features the server announces with every design
 
     # -- connection --------------------------------------------------------------------------
@@ -370,6 +394,8 @@ class IboClient:
         self._has_limits = bool(limits)
         self._objective_ranges = _ranges((message.get("objectives") or []) + limits)
         self._parameter_ranges = _ranges(message.get("parameters") or [])
+        weighted = (message.get("config") or {}).get("goalWeighting")
+        self._goal_keys = [str(o["key"]) for o in message.get("objectives") or []] if weighted else []
 
     def next_design(self) -> Optional[Design]:
         """Block for the next design; None once the server reports that the study is finished."""
@@ -391,6 +417,8 @@ class IboClient:
                 self._supports = list(message.get("supports") or [])
                 if self._has_limits and "limits" not in self._supports:
                     raise ProtocolError("The server ignores the study's limits. Update the iBO server.")
+                if self._goal_keys and "goal" not in self._supports:
+                    raise ProtocolError("The server ignores the study's goal weights. Update the iBO server.")
                 self._awaiting_report = True
                 return Design({str(k): float(v) for k, v in values.items()},
                               int(iteration) if iteration is not None else None)
@@ -444,6 +472,16 @@ class IboClient:
         self.require("refuse", "replace a refused design")
         self._send({"type": "refuse", "reason": reason})
         self._awaiting_report = False
+
+    def set_goal(self, weights: Mapping[str, float]) -> None:
+        """Change the goal of a study with ``goal_weights``; all earlier ratings stay in use.
+
+        Call it before report(), so that the next design already follows the new goal. After report(),
+        the next design may have been computed for the old goal, and the design after it follows the new one.
+        """
+        if not self._goal_keys:
+            raise RuntimeError("This study has no weighted goal: set Study.goal_weights before start().")
+        self._send({"type": "goal", "weights": _check_goal(weights, self._goal_keys)})
 
     def stop(self, reason: str = "") -> None:
         """End the study early; every completed evaluation stays logged."""

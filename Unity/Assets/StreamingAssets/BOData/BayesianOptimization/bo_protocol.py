@@ -314,13 +314,14 @@ def ndjson_reader(conn):
         yield msg
 
 
-def recv_reply_blocking(conn):
+def recv_reply_blocking(conn, on_message=None):
     """Block for Unity's answer to a design: the next 'objectives' or 'refuse' message.
 
     Returns None when Unity closes the connection. Other message types are skipped (future
     Unity status messages must not break a backend), except 'stop', which raises
     StopRequested. A malformed line raises at once: if it was the objectives reply, Unity
     already waits for the next design and both sides would block until the socket timeout.
+    ``on_message`` receives the skipped messages (mobo.py reads goal changes this way).
     """
     while True:
         msg = recv_json_message(conn, awaiting_objectives=True)
@@ -332,6 +333,11 @@ def recv_reply_blocking(conn):
         if msg.get("type") == "refuse":
             return msg
         if msg.get("type") != "objectives":
+            if on_message is not None:
+                on_message(msg)
+            elif msg.get("type") == "goal":
+                print("Warning: the goal message is ignored: this study has no weighted goal "
+                      "(config.goalWeighting, BoTorch backend, two or more objectives).", flush=True)
             continue
         values = msg.get("values")
         if not isinstance(values, dict):
