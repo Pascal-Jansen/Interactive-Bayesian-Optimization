@@ -29,4 +29,4 @@ ibo = "interactive_bo.__main__:main"
 include = ["interactive_bo*"]
 
 [tool.setuptools.package-data]
-interactive_bo = ["preferences.html"]
+interactive_bo = ["preferences.html", "rating_page/*"]

@@ -427,7 +427,7 @@ class IboClient:
                                      "range in the study, or limit the value if that is how you want to count it.")
         message: Dict[str, Any] = {"type": "objectives", "values": cleaned}
         if used:
-            self._require("parameters", "learn from settings that the person changed")
+            self.require("parameters", "learn from settings that the person changed")
             message["parameters"] = _finite_numbers("Parameter", used)
             for key, number in message["parameters"].items():
                 low, high = self._parameter_ranges.get(key, (math.nan, math.nan))
@@ -441,7 +441,7 @@ class IboClient:
         """Tell the server that the person does not want the current design; next_design() returns another one."""
         if not self._awaiting_report:
             raise RuntimeError("There is no design to refuse: call next_design() first.")
-        self._require("refuse", "replace a refused design")
+        self.require("refuse", "replace a refused design")
         self._send({"type": "refuse", "reason": reason})
         self._awaiting_report = False
 
@@ -449,8 +449,13 @@ class IboClient:
         """End the study early; every completed evaluation stays logged."""
         self._send({"type": "stop", "reason": reason})
 
-    def _require(self, feature: str, purpose: str) -> None:
-        if feature not in self._supports:
+    def supports(self, feature: str) -> bool:
+        """Whether the server offers an optional feature, such as "refuse". Known once the first design has arrived."""
+        return feature in self._supports
+
+    def require(self, feature: str, purpose: str) -> None:
+        """Raise a RuntimeError if the server does not offer the feature."""
+        if not self.supports(feature):
             raise RuntimeError(f"This iBO server cannot {purpose}. Update it and use the backend 'botorch'.")
 
     # -- framing -----------------------------------------------------------------------------
