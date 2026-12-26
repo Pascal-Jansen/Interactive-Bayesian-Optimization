@@ -46,8 +46,9 @@ docs/           architecture, validation, guides
      (`Unity/Assets/iBO-QuestionnaireToolkit/Third-Party Notices.txt`).
 3. **Unreal: largely done** by Mark's plugin (built and tested with Unreal Engine 5.8 on Windows).
    Open: macOS and Linux validation; optionally start `ibo_server.py` from the launcher.
-4. **Web client.** Browsers cannot open TCP sockets: a WebSocket transport (protocol v2) or a small
-   bridge, a TypeScript client, and a jsPsych plugin for online studies.
+4. **Web client: started.** Browsers cannot open TCP sockets. The Python client has a small bridge with a page for the
+   participant's answers (`run_page_study`). Open: a TypeScript client and a jsPsych plugin for online studies, and a
+   WebSocket transport (protocol v2).
 5. **Human-in-the-loop methods.**
 
 | Feedback | Optimizer |

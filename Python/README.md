@@ -41,6 +41,7 @@ with launch_server(python="/path/to/python-with-the-requirements") as server:
   dependent parameters ([manual 8.17](../docs/unity-manual.md#817-kernel-presets-and-dependent-parameters)).
 - A participant can refuse or change a design, and outcomes can have limits ([below](#limits-and-the-participants-own-choice)).
 - A participant can take the learned settings to another study ([below](#settings-that-a-participant-takes-along)).
+- A participant can answer on a web page, with their own screen reader ([below](#answers-on-a-web-page)).
 - `run_study(study, evaluate, port=...)` runs the whole loop with a function.
 - The run logs land in `<log_root>/<userId>/<conditionId>/run/` (default `log_root`: `./LogData`; CABOP adds
   `CABOP/single/` or `CABOP/multi/` before `run/`), in the same format as the Unity integration.
@@ -116,6 +117,49 @@ history = run_study(study, run_trial_with_participant, port=server.port, start=o
   rating. A warm start carries over all ratings instead, and needs the same parameters.
 - The first trial with `start` needs `backend="botorch"`. In your own loop, show the settings in the first trial and
   report them: `client.report(values, used=own.start(study))`.
+
+## Answers on a web page
+
+Participants can start each design and answer the questions on a page in the browser of their own phone or computer, with
+the screen reader, magnification or keyboard that they know. Your program presents the design:
+
+```python
+from interactive_bo import Question, run_page_study
+
+def show(settings):  # returns when the presentation has ended
+    speaker.play("please-cross.wav", volume=settings["volume"])
+
+questions = [Question("comfort", "How pleasant was it?", "very unpleasant", "very pleasant"),
+             Question("effort", "How hard was it to understand?", "not at all", "extremely")]
+
+with launch_server(python="/path/to/python-with-the-requirements") as server:
+    history = run_page_study(study, show, questions, change=["volume"], port=server.port,
+                             caption=lambda settings: "A voice says: Please cross.", page_host="192.168.0.12")
+```
+
+- iBO prints the address of the page. `page_host` is the address of your computer in the participant's network. Without
+  it, only your computer can open the page. The connection is not encrypted, so use a network that you trust.
+- A `Question` measures an objective or a limited outcome of the study. Several questions with the same key are averaged.
+  Whole numbers up to 10 apart, such as 1 to 7, become a choice, and other ranges a number to type in.
+- `show` can return further outcomes that it measured, such as `{"errors": 2}`. It runs in the thread that called
+  `run_page_study`, so it can use a window or a serial port.
+- `change` lists the parameters that the participant may change before they answer. They can also skip a design. Both need
+  `backend="botorch"` ([above](#limits-and-the-participants-own-choice)).
+- `caption` is a text on the page for people who do not hear the design, for example the words of a voice.
+- The participant starts each design, and the page keeps a screen reader silent until `show` returns, because its voice
+  would cover a sound. We checked the page with the keyboard alone, with axe-core and with the screen reader Orca in
+  Chromium. Test it with the devices of your participants before a study.
+- For another language, translate a copy of the folder `interactive_bo/rating_page` and pass it as `page=`.
+
+**Your own page**, such as a jsPsych experiment, can replace it (`page="my-folder"`, with an `index.html`). It uses these
+addresses, relative to its own. `show` can be `None` if the page presents the designs itself.
+
+| Request | JSON body | Reply |
+|---|---|---|
+| `GET trial` | | The current trial, once the design is ready and no presentation is running: `id`, `trial`, `trials`, `settings`, `changes`, `shown`, `questions`, `change`, `refuse`. At the end `{"finished": true}` |
+| `POST play` | `id`, `changes` (settings that the participant changed) | `caption`, before the presentation starts |
+| `POST answer` | `id`, `answers` (one number for each question, in their order) | `{}`, or status 409 if the trial has already been answered |
+| `POST refuse` | `id`, `reason` | as for `answer` |
 
 ## Simulated trials
 
